@@ -1,4 +1,5 @@
-"""Pruebas de la etapa B del panel: pedidos y tablero.
+"""Pruebas de la etapa B del panel: pedidos y tablero (incluye el cierre de la
+etapa: envío a cotizar, auditoría de la API con token y WhatsApp).
 
 Usan una base DESCARTABLE en el mismo cluster (nunca "mi_tienda"): se crea al
 empezar y se elimina al terminar. Además toman una "huella" de la base real
@@ -16,6 +17,7 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
@@ -29,7 +31,9 @@ import config  # noqa: E402
 from database import db  # noqa: E402
 from main import app  # noqa: E402
 from models.pedido import CambioEstadoPanel, NotaInterna  # noqa: E402
-from security import hashear  # noqa: E402
+import jwt  # noqa: E402
+
+from security import ALGORITHM, SECRET_KEY, crear_token, hashear  # noqa: E402
 from servicios import acceso, panel_pedidos  # noqa: E402
 from servicios import pedidos as servicio  # noqa: E402
 
@@ -94,6 +98,14 @@ def fijo(p):
                              "telefono", "entrega", "creado", "notas", "numero")}, sort_keys=True)
 
 
+def productos_fijos(p):
+    """Lo que ni siquiera cotizar el envío puede cambiar."""
+    entrega = p.get("entrega") or {}
+    return json_util.dumps({**{k: p.get(k) for k in
+                               ("items", "subtotal", "comprador", "nombre", "telefono", "creado", "notas", "numero")},
+                            "entrega": {k: entrega.get(k) for k in ("metodo", "nombre", "direccion")}}, sort_keys=True)
+
+
 async def huella_real():
     """SHA-256 de todos los documentos de la base real (solo lectura)."""
     from pymongo import AsyncMongoClient
@@ -111,8 +123,8 @@ async def main():
     huella_antes = await huella_real()
     await acceso.asegurar_indices()
     await servicio.asegurar_indices()
-    await db.usuarios.insert_one({"username": "duena_prueba", "password": hashear(CLAVE_DUENA),
-                                  "rol": "duena", "tienda_id": config.TIENDA_ID})
+    id_duena = (await db.usuarios.insert_one({"username": "duena_prueba", "password": hashear(CLAVE_DUENA),
+                                              "rol": "duena", "tienda_id": config.TIENDA_ID})).inserted_id
     await db.usuarios.insert_one({"username": "editor_prueba", "password": hashear(CLAVE_EDITOR),
                                   "rol": "editor", "tienda_id": config.TIENDA_ID})
 
@@ -164,6 +176,9 @@ async def main():
     comprobar("los pedidos nuevos llevan tienda_id", p1.get("tienda_id") == config.TIENDA_ID)
     comprobar("crear el pedido reservó el stock como siempre", await stock_de(aros) == 8 and await stock_de(tobillera) == 3)
     fijo_1 = fijo(p1)
+    productos_1 = productos_fijos(p1)
+    comprobar("n1 (Andreani a domicilio) arranca con el envío a cotizar y el total sin envío",
+              p1["entrega"]["costo_estado"] == "a_cotizar" and p1["costo_envio"] is None and p1["total"] == 25000)
 
     # Pedido anterior al sistema de stock (migrado): sin tienda_id ni precios por producto
     viejo = await db.pedidos.insert_one({
@@ -187,6 +202,8 @@ async def main():
         comprobar("sin sesión, cambiar un estado → 401", r.status_code == 401)
         r = await c.post(f"/admin/api/pedidos/{n1}/notas", json={"texto": "hola"})
         comprobar("sin sesión, agregar una nota → 401", r.status_code == 401)
+        r = await c.post(f"/admin/api/pedidos/{n1}/envio", json={"costo": 100, "costo_visto": None})
+        comprobar("sin sesión, cargar el costo de envío → 401", r.status_code == 401)
     comprobar("…y el pedido no cambió", (await pedido(n1))["estado"] == "pendiente_pago")
 
     # ------------------------------------------------------------ editor
@@ -199,6 +216,12 @@ async def main():
         comprobar("editor: no puede cambiar estados → 403", r.status_code == 403)
         r = await ce.post(f"/admin/api/pedidos/{n1}/notas", headers={"X-CSRF-Token": token_e}, json={"texto": "hola"})
         comprobar("editor: no puede agregar notas → 403", r.status_code == 403)
+        r = await ce.post(f"/admin/api/pedidos/{n1}/envio", headers={"X-CSRF-Token": token_e},
+                          json={"costo": 100, "costo_visto": None})
+        comprobar("editor: no puede cargar el costo de envío → 403", r.status_code == 403)
+        r = await ce.post(f"/admin/api/pedidos/{n1}/envio/aceptado", headers={"X-CSRF-Token": token_e},
+                          json={"costo_visto": 100})
+        comprobar("editor: no puede marcar el envío como aceptado → 403", r.status_code == 403)
         inicio_editor = (await ce.get("/admin")).text
         comprobar("editor: el inicio no muestra pedidos ni ventas",
                   "Para atender" not in inicio_editor and "Ventas de" not in inicio_editor and n1 not in inicio_editor)
@@ -236,9 +259,11 @@ async def main():
                   r.status_code == 422 and (await pedido(n1))["estado"] == "pendiente_pago" and fijo(await pedido(n1)) == fijo_1)
         rutas = {(ruta.path, tuple(sorted(ruta.methods))) for ruta in __import__("panel.api", fromlist=["router"]).router.routes}
         de_pedidos = {r for r in rutas if "/pedidos" in r[0]}
-        comprobar("la API del panel solo tiene dos operaciones sobre pedidos (estado y notas)",
+        comprobar("la API del panel solo tiene estas operaciones sobre pedidos: estado, notas y envío",
                   de_pedidos == {("/admin/api/pedidos/{referencia}/estado", ("POST",)),
-                                 ("/admin/api/pedidos/{referencia}/notas", ("POST",))}, de_pedidos)
+                                 ("/admin/api/pedidos/{referencia}/notas", ("POST",)),
+                                 ("/admin/api/pedidos/{referencia}/envio", ("POST",)),
+                                 ("/admin/api/pedidos/{referencia}/envio/aceptado", ("POST",))}, de_pedidos)
 
         # --- Transiciones validadas en el servidor
         r = await estado(n1, "entregado", "pendiente_pago")
@@ -255,6 +280,104 @@ async def main():
         comprobar("un pedido de otra tienda → 404 y no se toca",
                   r.status_code == 404 and (await db.pedidos.find_one({"_id": ajeno.inserted_id}))["estado"] == "pendiente_pago")
 
+        # --- Envío a cotizar (n1 es Andreani a domicilio: el costo no se conoce al comprar)
+        r = await estado(n1, "pagado", "pendiente_pago")
+        comprobar("con el envío a cotizar no se puede confirmar el pago (409) y nada cambia",
+                  r.status_code == 409 and r.json()["detail"]["codigo"] == "envio_pendiente"
+                  and (await pedido(n1))["estado"] == "pendiente_pago" and fijo(await pedido(n1)) == fijo_1, r.text)
+        pagina = (await c.get(f"/admin/pedidos/{n1}")).text
+        comprobar("…el detalle ofrece cargar el costo y deshabilita el cobro explicando por qué",
+                  "data-envio-form" in pagina and re.search(r'data-accion="pagado"[^>]*disabled', pagina)
+                  and "todavía no tiene costo" in pagina and "falta cotizarlo" in pagina)
+
+        async def envio(datos, ruta="envio", numero=n1):
+            return await c.post(f"/admin/api/pedidos/{numero}/{ruta}", headers=h, json=datos)
+
+        r = await c.post(f"/admin/api/pedidos/{n1}/envio", json={"costo": 4500, "costo_visto": None})
+        comprobar("cargar el envío sin token CSRF → 403", r.status_code == 403)
+        for nombre, datos in [("negativo", {"costo": -1}), ("con centavos", {"costo": 4500.5}),
+                              ("escrito como texto", {"costo": "4500"}), ("enorme", {"costo": 10_000_001}),
+                              ("junto con un total", {"costo": 4500, "total": 1}),
+                              ("junto con items", {"costo": 4500, "items": []}),
+                              ("junto con un subtotal", {"costo": 4500, "subtotal": 1}), ("vacío", {})]:
+            r = await envio({"costo_visto": None, **datos})
+            comprobar(f"costo de envío {nombre} → 422", r.status_code == 422, r.text)
+        comprobar("…nada de eso cambió el pedido", fijo(await pedido(n1)) == fijo_1)
+        r = await envio({"costo": 4500, "costo_visto": 999})
+        comprobar("si el costo que se veía ya no es el actual → 409 sin tocar nada",
+                  r.status_code == 409 and r.json()["detail"]["codigo"] == "envio_cambio" and fijo(await pedido(n1)) == fijo_1)
+        r = await envio({"costo": 4500, "costo_visto": None})
+        p1 = await pedido(n1)
+        comprobar("cargar el costo cotizado → 200 y el servidor recalcula el total (productos + envío)",
+                  r.status_code == 200 and r.json()["total"] == 29500 and p1["total"] == 29500
+                  and p1["costo_envio"] == 4500 and p1["subtotal"] == 25000, r.text)
+        comprobar("…el envío queda cotizado a mano y esperando que quien compra lo acepte",
+                  p1["entrega"]["costo_estado"] == "cotizado" and p1["entrega"]["costo_aceptado"] is False
+                  and p1["entrega"]["costo"] == 4500 and p1["entrega"]["cotizacion"] == "manual")
+        comprobar("…guarda el total del momento de la compra", p1["total_original"] == 25000)
+        comprobar("…productos, precios, subtotal, entrega y datos de quien compra no cambiaron",
+                  productos_fijos(p1) == productos_1)
+        e = (p1.get("envio_historial") or [{}])[-1]
+        comprobar("…el cambio queda en el historial del envío, con quién lo hizo y los totales",
+                  len(p1["envio_historial"]) == 1 and e["costo_anterior"] is None and e["costo"] == 4500
+                  and e["total_anterior"] == 25000 and e["total"] == 29500 and e["usuario"] == "duena_prueba")
+        comprobar("…el historial de estados no se tocó", len(p1["historial"]) == 1)
+        evento = await db.auditoria.find_one({"accion": "pedido_envio"})
+        comprobar("…y queda en la auditoría",
+                  evento and evento["detalle"] == {"numero": n1, "costo": 4500, "costo_anterior": None, "total": 29500}
+                  and evento["usuario"] == "duena_prueba" and evento["origen"] == "panel"
+                  and evento["usuario_id"] == id_duena)
+        r = await estado(n1, "pagado", "pendiente_pago")
+        comprobar("con el envío cotizado pero sin aceptar tampoco se puede cobrar (409)",
+                  r.status_code == 409 and r.json()["detail"]["codigo"] == "envio_pendiente"
+                  and "no aceptó" in r.json()["detail"]["mensaje"] and (await pedido(n1))["estado"] == "pendiente_pago")
+        pagina = (await c.get(f"/admin/pedidos/{n1}")).text
+        comprobar("…el detalle muestra que falta la aceptación y ofrece registrarla",
+                  "Falta que quien compra lo acepte" in pagina and "data-envio-aceptar" in pagina
+                  and re.search(r'data-accion="pagado"[^>]*disabled', pagina))
+        mensaje = re.search(r'href="https://wa\.me/5493512345678\?text=([^"]+)"', pagina)
+        mensaje = unquote(mensaje.group(1)) if mensaje else ""
+        comprobar("…con un mensaje de WhatsApp listo con el costo y el total",
+                  "$ 4.500" in mensaje and "$ 29.500" in mensaje and n1 in mensaje, mensaje)
+        comprobar("…muestra el total original y el cambio en el historial",
+                  "Al comprar, el total era $ 25.000" in pagina and "Envío cotizado" in pagina
+                  and "Total: de $ 25.000 a $ 29.500" in pagina)
+
+        r = await envio({"costo": 5000, "costo_visto": None})
+        comprobar("corregir con el costo viejo en pantalla → 409", r.status_code == 409)
+        r = await envio({"costo": 5000, "costo_visto": 4500})
+        comprobar("corregir el costo → 200 con el total nuevo", r.status_code == 200 and r.json()["total"] == 30000)
+        r = await envio({"costo": 5000, "costo_visto": 5000})
+        comprobar("guardar el mismo costo otra vez no suma historial",
+                  r.status_code == 200 and len((await pedido(n1))["envio_historial"]) == 2)
+        r = await envio({"costo": 4500, "costo_visto": 5000})
+        p1 = await pedido(n1)
+        comprobar("…cada corrección queda en el historial y el total original se conserva",
+                  len(p1["envio_historial"]) == 3 and p1["envio_historial"][1]["costo_anterior"] == 4500
+                  and p1["total"] == 29500 and p1["total_original"] == 25000
+                  and await db.auditoria.count_documents({"accion": "pedido_envio"}) == 3)
+
+        r = await envio({"costo_visto": 5000}, "envio/aceptado")
+        comprobar("aceptar un costo que ya no es el actual → 409", r.status_code == 409 and
+                  (await pedido(n1))["entrega"]["costo_aceptado"] is False)
+        r = await envio({"costo_visto": 4500, "costo": 1}, "envio/aceptado")
+        comprobar("aceptar no admite otros campos → 422", r.status_code == 422)
+        r = await envio({"costo_visto": 4500}, "envio/aceptado")
+        p1 = await pedido(n1)
+        comprobar("registrar que quien compra aceptó → 200",
+                  r.status_code == 200 and r.json()["costo_aceptado"] is True and p1["entrega"]["costo_aceptado"] is True)
+        comprobar("…queda en el historial del envío y en la auditoría",
+                  p1["envio_historial"][-1]["accion"] == "aceptado" and p1["envio_historial"][-1]["usuario"] == "duena_prueba"
+                  and await db.auditoria.count_documents({"accion": "pedido_envio_aceptado"}) == 1
+                  and (await db.auditoria.find_one({"accion": "pedido_envio_aceptado"}))["usuario_id"] == id_duena)
+        r = await envio({"costo_visto": 4500}, "envio/aceptado")
+        comprobar("…repetirlo no duplica nada", r.status_code == 200 and len((await pedido(n1))["envio_historial"]) == 4)
+        comprobar("…y ni los productos ni los precios cambiaron en todo el proceso", productos_fijos(p1) == productos_1)
+        r = await envio({"costo": 100, "costo_visto": None}, numero=n4)
+        comprobar("un pedido con retiro no tiene envío para cotizar → 409",
+                  r.status_code == 409 and (await pedido(n4)).get("costo_envio") == 0)
+        fijo_1 = fijo(p1)   # desde acá, lo que no puede cambiar ya incluye el envío aceptado
+
         # --- Confirmar el pago
         historial_antes = len(p1["historial"])
         r = await estado(n1, "pagado", "pendiente_pago", motivo="Transferencia recibida")
@@ -269,11 +392,18 @@ async def main():
                   and ultimo["usuario"] == "duena_prueba" and ultimo["origen"] == "panel"
                   and ultimo["motivo"] == "Transferencia recibida")
         comprobar("…el historial anterior quedó igual", p1["historial"][0]["estado"] == "pendiente_pago")
+        comprobar("…la confirmación avisa el total con el envío", "Se cobra $ 29.500" in (
+            next(a["consecuencia"] for a in panel_pedidos.detalle({**p1, "estado": "pendiente_pago"})["acciones"]
+                 if a["estado"] == "pagado")))
+        r = await envio({"costo": 9000, "costo_visto": 4500})
+        comprobar("una vez pagado, el costo de envío ya no se puede cambiar (409)",
+                  r.status_code == 409 and (await pedido(n1))["total"] == 29500)
         comprobar("…precios, items, total y datos de quien compra no cambiaron", fijo(p1) == fijo_1)
         evento = await db.auditoria.find_one({"accion": "pedido_estado"})
         comprobar("…queda en la auditoría con el número y los estados",
                   evento and evento["detalle"] == {"numero": n1, "desde": "pendiente_pago", "hasta": "pagado"}
                   and evento["usuario"] == "duena_prueba" and evento["tienda_id"] == config.TIENDA_ID)
+        comprobar("…con el id interno de la cuenta", evento["usuario_id"] == id_duena)
 
         r = await estado(n1, "pagado", "pendiente_pago")
         comprobar("repetir el mismo clic (pantalla vieja) → 409, sin duplicar historial",
@@ -315,8 +445,8 @@ async def main():
         p2 = await pedido(n2)
         comprobar("cancelar con motivo → 200 y la unidad vuelve al stock",
                   r.status_code == 200 and await stock_de(pulsera) == 2 and p2["stock_estado"] == "liberado")
-        comprobar("…el motivo y la devolución quedan en el historial",
-                  "No respondió los mensajes" in p2["historial"][-1]["motivo"] and "Stock devuelto" in p2["historial"][-1]["motivo"])
+        comprobar("…el motivo y la devolución quedan en el historial, bien separados",
+                  p2["historial"][-1]["motivo"] == "No respondió los mensajes. Stock devuelto.", p2["historial"][-1]["motivo"])
         r = await estado(n2, "pagado", "cancelado")
         comprobar("un pedido cancelado no se puede reabrir (409)", r.status_code == 409 and await stock_de(pulsera) == 2)
 
@@ -329,6 +459,10 @@ async def main():
         comprobar("…y las 3 unidades vuelven una sola vez", await stock_de(tobillera) == 6)
         comprobar("…con una sola entrada nueva en el historial",
                   [x["estado"] for x in (await pedido(n3))["historial"]].count("cancelado") == 1)
+        comprobar("…y un motivo sin punto final no se pega con la devolución",
+                  (await pedido(n3))["historial"][-1]["motivo"] == "Duplicado. Stock devuelto.")
+        comprobar("…y una sola auditoría de la cancelación",
+                  await db.auditoria.count_documents({"accion": "pedido_estado", "detalle.numero": n3}) == 1)
 
         # --- Pedido migrado (sin reserva de stock)
         r = await estado("ARZ-000090", "cancelado", "pendiente_pago", motivo="Pedido de prueba viejo")
@@ -477,11 +611,12 @@ async def main():
         {**base, "tienda_id": "otra", "numero": "ARZ-000707", "creado": ahora, "total": 32000, "estado": "pagado",
          "stock_estado": "confirmado", "historial": [{"estado": "pagado", "fecha": ahora}]},
     ])
-    # n4 (retiro, entregado) se pagó en esta corrida: también cuenta (9000)
+    # n4 (retiro, entregado) se pagó en esta corrida: también cuenta (9000);
+    # n1 se cobró con el envío cotizado: 25000 + 4500
     ventas = await panel_pedidos.ventas_del_mes()
     comprobar("ventas del mes: suma solo los pagos confirmados este mes que siguen en pie",
-              ventas["total"] == 1000 + 2000 + 9000 + 25000 and ventas["pedidos"] == 4, ventas)
-    comprobar("…y separa lo cobrado en envíos", ventas["envios"] == 200)
+              ventas["total"] == 1000 + 2000 + 9000 + 29500 and ventas["pedidos"] == 4, ventas)
+    comprobar("…y separa lo cobrado en envíos (incluye el envío cotizado)", ventas["envios"] == 200 + 4500, ventas)
     vencen = await panel_pedidos.reservas_por_vencer()
     comprobar("reservas por vencer: solo las que vencen dentro del aviso",
               [p["numero"] for p in vencen["pedidos"]] == ["ARZ-000705"], vencen)
@@ -507,7 +642,7 @@ async def main():
         comprobar("el inicio de la dueña → 200", r.status_code == 200)
         comprobar("…muestra lo que hay para atender y la reserva por vencer",
                   "Para atender" in texto and "La reserva de ARZ-000705 vence en" in texto)
-        comprobar("…muestra las ventas del mes con su monto", f"$ {37000:,}".replace(",", ".") in texto and "Ventas de" in texto)
+        comprobar("…muestra las ventas del mes con su monto", f"$ {41500:,}".replace(",", ".") in texto and "Ventas de" in texto)
         comprobar("…muestra los productos sin stock, con stock bajo y sin fotos",
                   all(x in texto for x in ("Collar Luna", "Pulsera Amber", "Choker Mar")))
         comprobar("…no muestra nada de otra tienda", "ARZ-000707" not in texto and "Producto de otra tienda" not in texto)
@@ -522,6 +657,137 @@ async def main():
     await servicio.vencer_reservas()
     comprobar("el vencimiento automático sigue funcionando y devuelve el stock",
               (await pedido("ARZ-000705"))["estado"] == "vencido" and await stock_de(collar) == stock_collar + 2)
+
+    comprobar("el vencimiento automático (origen sistema) no se audita como acción de una persona",
+              await db.auditoria.count_documents({"detalle.numero": "ARZ-000705"}) == 0)
+
+    # ------------------------------------- toda vía administrativa se audita
+    try:
+        await servicio.cambiar_estado((await pedido(n4))["_id"], "cancelado", motivo="x", origen="panel")
+        comprobar("el servicio rechaza un cambio del panel sin usuario", False)
+    except ValueError:
+        comprobar("el servicio rechaza un cambio del panel sin usuario", True)
+    try:
+        await servicio.cambiar_estado((await pedido(n4))["_id"], "cancelado", motivo="x", origen="api")
+        comprobar("el servicio rechaza un cambio de la API sin usuario", False)
+    except ValueError:
+        comprobar("el servicio rechaza un cambio de la API sin usuario", True)
+
+    # ------------------------------------------- API con token (PATCH /pedidos)
+    await db.usuarios.insert_many([
+        {"username": "inactiva_prueba", "password": hashear(CLAVE_DUENA), "rol": "duena",
+         "tienda_id": config.TIENDA_ID, "activo": False},
+        {"username": "otra_tienda_prueba", "password": hashear(CLAVE_DUENA), "rol": "duena", "tienda_id": "otra"},
+        {"username": "cambio_prueba", "password": hashear(CLAVE_DUENA), "rol": "duena", "tienda_id": config.TIENDA_ID},
+    ])
+    token_cambio = crear_token("cambio_prueba")
+    await db.usuarios.update_one({"username": "cambio_prueba"}, {"$set": {
+        "password_cambiada": datetime.now(timezone.utc) + timedelta(seconds=2)}})
+    sin_iat = jwt.encode({"sub": "duena_prueba", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+                         SECRET_KEY, algorithm=ALGORITHM)
+    vencido = jwt.encode({"sub": "duena_prueba", "iat": 1, "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
+                         SECRET_KEY, algorithm=ALGORITHM)
+    falso = jwt.encode({"sub": "duena_prueba", "iat": int(datetime.now(timezone.utc).timestamp()),
+                        "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, "otra-clave-cualquiera-de-32-bytes!",
+                       algorithm=ALGORITHM)
+    async with cliente(origen=None) as tienda:
+        r6 = await tienda.post("/checkout/pedidos", json=compra((aros, 1), nombre="Cancela Por API"))
+        n6 = r6.json()["numero"]
+        stock_antes = await stock_de(aros)
+
+        async def patch(token, nuevo="cancelado", motivo="el cliente", numero=n6):
+            cab = {"Authorization": f"Bearer {token}"} if token else {}
+            return await tienda.patch(f"/pedidos/{numero}/estado", headers={**cab, "User-Agent": "prueba-api"},
+                                      json={"estado": nuevo, "motivo": motivo})
+
+        for nombre, token, codigo in [
+            ("sin token", None, 401), ("con un token firmado con otra clave", falso, 401),
+            ("con un token vencido", vencido, 401), ("con un token sin fecha de emisión", sin_iat, 401),
+            ("de una cuenta que no existe", crear_token("fantasma_prueba"), 401),
+            ("de una cuenta desactivada", crear_token("inactiva_prueba"), 401),
+            ("de una cuenta de otra tienda", crear_token("otra_tienda_prueba"), 401),
+            ("emitido antes del último cambio de contraseña", token_cambio, 401),
+            ("de una cuenta sin permiso de pedidos (editor)", crear_token("editor_prueba"), 403),
+        ]:
+            r = await patch(token)
+            comprobar(f"API: cambiar un estado {nombre} → {codigo}", r.status_code == codigo, (r.status_code, r.text[:120]))
+        comprobar("…ninguno de esos intentos cambió el pedido",
+                  (await pedido(n6))["estado"] == "pendiente_pago" and await stock_de(aros) == stock_antes)
+        editor = {"Authorization": f"Bearer {crear_token('editor_prueba')}"}
+        comprobar("API: el editor tampoco puede listar ni ver pedidos (403)",
+                  (await tienda.get("/pedidos/", headers=editor)).status_code == 403
+                  and (await tienda.get(f"/pedidos/{n6}", headers=editor)).status_code == 403)
+        comprobar("API: listar pedidos sin token → 401", (await tienda.get("/pedidos/")).status_code == 401)
+
+        duena = crear_token("duena_prueba")
+        comprobar("API: la dueña puede listar y ver pedidos",
+                  (await tienda.get("/pedidos/", headers={"Authorization": f"Bearer {duena}"})).status_code == 200
+                  and (await tienda.get(f"/pedidos/{n6}", headers={"Authorization": f"Bearer {duena}"})).status_code == 200)
+        r = await patch(duena)
+        p6 = await pedido(n6)
+        comprobar("API: la dueña cancela por PATCH → 200 y el stock vuelve",
+                  r.status_code == 200 and p6["estado"] == "cancelado" and await stock_de(aros) == stock_antes + 1, r.text)
+        ultimo = p6["historial"][-1]
+        comprobar("…el historial separa bien el motivo de la devolución",
+                  ultimo["motivo"] == "el cliente. Stock devuelto.", ultimo["motivo"])
+        comprobar("…y registra quién lo hizo y que fue por la API",
+                  ultimo["usuario"] == "duena_prueba" and ultimo["origen"] == "api")
+        evento = await db.auditoria.find_one({"accion": "pedido_estado", "detalle.numero": n6})
+        comprobar("…y queda en la auditoría, con origen API, IP y navegador",
+                  evento and evento["origen"] == "api" and evento["usuario"] == "duena_prueba"
+                  and evento["detalle"] == {"numero": n6, "desde": "pendiente_pago", "hasta": "cancelado"}
+                  and evento["ip"] == "127.0.0.1" and evento["agente"] == "prueba-api" and evento["tienda_id"] == config.TIENDA_ID)
+        comprobar("…con el id interno de la cuenta que usó el token", evento["usuario_id"] == id_duena)
+        r = await patch(duena)
+        comprobar("…repetirlo no cambia nada ni duplica la auditoría",
+                  r.status_code == 200 and r.json()["cambio"] is False
+                  and await db.auditoria.count_documents({"accion": "pedido_estado", "detalle.numero": n6}) == 1)
+        r = await patch(duena, "pagado", None, numero=n6)
+        comprobar("…y un pedido cancelado no se reabre por la API (409)", r.status_code == 409)
+
+        # La API tampoco puede cobrar un pedido con el envío sin definir
+        r7 = await tienda.post("/checkout/pedidos", json=compra((aros, 1), entrega=DOMICILIO, nombre="Envio Por API"))
+        n7 = r7.json()["numero"]
+        r = await patch(duena, "pagado", None, numero=n7)
+        comprobar("API: con el envío a cotizar no se puede confirmar el pago (409)",
+                  r.status_code == 409 and r.json()["detail"]["codigo"] == "envio_pendiente"
+                  and (await pedido(n7))["estado"] == "pendiente_pago")
+        p7 = await pedido(n7)
+        await servicio.cotizar_envio(p7["_id"], 3000, costo_visto=None, usuario="duena_prueba")
+        p7 = await pedido(n7)
+        comprobar("el pedido con envío cotizado sin aceptar pide esperar la aceptación (no cobrar)",
+                  [m["clave"] for m in panel_pedidos.atencion(p7)][-1] == "aceptar_envio"
+                  and "cobrar" not in [m["clave"] for m in panel_pedidos.atencion(p7)],
+                  panel_pedidos.atencion(p7))
+        t = await panel_pedidos.tablero(con_pedidos=True, con_productos=False)
+        comprobar("el tablero cuenta los envíos que esperan aceptación", t["por_aceptar"] == 1 and t["a_cotizar"] == 0, t)
+        r = await patch(duena, "pagado", None, numero=n7)
+        comprobar("API: con el envío cotizado sin aceptar tampoco se cobra (409)", r.status_code == 409)
+
+    # ---------------------------------------------------------------- WhatsApp
+    casos = {
+        "351 234 5678": "5493512345678", "0351 15-234-5678": "5493512345678", "+54 9 351 234-5678": "5493512345678",
+        "+54 351 15 234 5678": "5493512345678", "(011) 15 5555-4444": "5491155554444", "11 5555-4444": "5491155554444",
+        "549 3512345678": "5493512345678", "0381 155-123456": "5493815123456", "+34 612 345 678": "34612345678",
+        "234 5678": None, "15 234 5678": None, "": None, None: None, "hola": None,
+    }
+    for entrada, esperado in casos.items():
+        comprobar(f"WhatsApp: {entrada!r} → {esperado}", panel_pedidos.whatsapp(entrada) == esperado,
+                  panel_pedidos.whatsapp(entrada))
+    async with cliente("10.1.0.5") as c:
+        await ingresar(c, "duena_prueba", CLAVE_DUENA)
+        r = await c.get(f"/admin/pedidos/{n6}")
+        comprobar("el teléfono del detalle abre WhatsApp (no una llamada)",
+                  'href="https://wa.me/5493512345678"' in r.text and 'href="tel:' not in r.text
+                  and 'target="_blank" rel="noopener"' in r.text)
+        await db.pedidos.update_one({"numero": n6}, {"$set": {"comprador.telefono": "234 5678"}})
+        r = await c.get(f"/admin/pedidos/{n6}")
+        comprobar("…si al número le falta el código de área, lo muestra sin enlace y lo avisa",
+                  "wa.me" not in r.text.split('id="titulo-cliente"')[1] and "código de área" in r.text)
+        r = await c.get("/admin/actividad")
+        comprobar("la Actividad muestra los cambios hechos por la API y el envío cotizado",
+                  f'href="/admin/pedidos/{n6}"' in r.text and "Cargó el costo de envío" in r.text
+                  and "envío $ 4.500, total $ 29.500" in r.text)
 
     # ------------------------------------------------ la tienda sigue igual
     async with cliente(origen=None) as tienda:

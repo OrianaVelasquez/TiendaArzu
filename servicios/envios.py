@@ -23,7 +23,9 @@ METODOS = {
 # costo_estado:
 #   sin_costo → retiro: $0
 #   a_cotizar → Andreani todavía no conectado: el costo se informa antes del pago
-#   cotizado  → (etapa 3) costo devuelto por Andreani
+#   cotizado  → costo cargado a mano desde el panel (entrega.cotizacion =
+#               "manual", espera que quien compra lo acepte: costo_aceptado)
+#               o, en la etapa 3, devuelto por Andreani
 MENSAJE_A_COTIZAR = ("El costo de envío por Andreani todavía no se calcula en la tienda: "
                      "te lo confirmamos antes del pago.")
 

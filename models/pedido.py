@@ -2,7 +2,7 @@ import re
 import unicodedata
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, field_validator, model_validator
 
 # Estados de un pedido (ver docs/pedidos.md para las transiciones permitidas)
 EstadoPedido = Literal[
@@ -217,8 +217,9 @@ class CambioEstado(BaseModel):
 
 # ---------------------------------------------------------------------------
 # Panel (etapa B). Lo único que el panel puede cambiar de un pedido es el
-# estado y sus notas internas. Cualquier otro campo que llegue (precio,
-# items, total, datos de quien compra) se rechaza: extra="forbid".
+# estado, sus notas internas y el costo de un envío "a cotizar" (antes del
+# pago). Cualquier otro campo que llegue (precio, items, total, datos de quien
+# compra) se rechaza: extra="forbid".
 # ---------------------------------------------------------------------------
 class CambioEstadoPanel(BaseModel):
     """Lo que recibe POST /admin/api/pedidos/{numero}/estado."""
@@ -250,3 +251,26 @@ class NotaInterna(BaseModel):
         if len(valor) < 2:
             raise ValueError("Escribí la nota.")
         return valor
+
+
+class CostoEnvio(BaseModel):
+    """Lo que recibe POST /admin/api/pedidos/{numero}/envio.
+
+    El total no se recibe: lo calcula el servidor (subtotal guardado + envío).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    costo: StrictInt = Field(ge=0, le=10_000_000)
+    # Costo de envío que se veía en pantalla (None si todavía no tenía): si ya
+    # cambió, se rechaza en lugar de pisarlo.
+    costo_visto: StrictInt | None = Field(default=None, ge=0)
+
+
+class EnvioAceptado(BaseModel):
+    """Lo que recibe POST /admin/api/pedidos/{numero}/envio/aceptado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # El costo que quien compra aceptó, tal como se ve en pantalla
+    costo_visto: StrictInt = Field(ge=0)

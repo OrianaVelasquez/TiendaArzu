@@ -208,17 +208,61 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
 # ---------------------------------------------------------------------------
 # Cambiar estado (con historial y devolución de stock una sola vez)
 # ---------------------------------------------------------------------------
+# Orígenes administrativos: todo cambio hecho por una persona de la tienda
+# lleva usuario y queda en la auditoría, sea cual sea la ruta que lo hizo.
+ORIGENES_ADMIN = {"panel", "api"}
+
+
+def _con_punto(texto: str) -> str:
+    """'el cliente' → 'el cliente.' (no toca lo que ya termina en . ! ? …)."""
+    texto = texto.rstrip()
+    return texto if texto.endswith((".", "!", "?", "…")) else f"{texto}."
+
+
+def envio_pendiente(pedido: dict) -> str | None:
+    """Por qué todavía no se puede cobrar este pedido, o None si se puede.
+
+    Mientras el envío no tenga costo, o quien compra no haya aceptado el costo
+    cotizado, el total a cobrar no está definido.
+    """
+    entrega = pedido.get("entrega") or {}
+    if entrega.get("costo_estado") == "a_cotizar":
+        return "El envío todavía no tiene costo: cargalo y avisalo antes de confirmar el pago."
+    # Solo los costos cargados a mano desde el panel esperan la aceptación
+    # (costo_aceptado: False). Una cotización automática futura, mostrada en
+    # el checkout antes de comprar, no lleva ese campo.
+    if entrega.get("costo_estado") == "cotizado" and entrega.get("costo_aceptado") is False:
+        return "Quien compra todavía no aceptó el costo de envío: confirmá que lo aceptó antes de confirmar el pago."
+    return None
+
+
+async def _auditar(accion: str, pedido: dict, *, usuario: str | None, origen: str,
+                   ip: str | None, agente: str | None, usuario_id: ObjectId | None = None, **detalle) -> None:
+    from servicios import auditoria   # import tardío: auditoría no depende de pedidos
+    # Con el id interno, el registro sigue apuntando a la cuenta aunque cambie el nombre de usuario
+    quien = {"username": usuario, "_id": usuario_id} if usuario_id is not None else usuario
+    await auditoria.registrar(accion, usuario=quien, ip=ip, agente=agente, origen=origen,
+                              detalle={"numero": pedido.get("numero") or str(pedido["_id"]), **detalle})
+
+
 async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None = None,
                          origen: str = "panel", usuario: str | None = None,
-                         esperado: str | None = None) -> tuple[dict, bool]:
+                         esperado: str | None = None, ip: str | None = None,
+                         agente: str | None = None, usuario_id: ObjectId | None = None) -> tuple[dict, bool]:
     """Devuelve (pedido, hubo_cambio). Repetir el mismo cambio no hace nada.
 
-    usuario   quién hizo el cambio desde el panel (queda en el historial)
+    origen    "panel" o "api" (cambios de una persona: exigen usuario y se
+              auditan), "sistema" (vencimiento automático)
+    usuario   quién hizo el cambio (queda en el historial y en la auditoría)
     esperado  estado que veía quien hizo el cambio: si el pedido ya está en
               otro, no se toca (409). Evita actuar sobre una pantalla vieja.
     """
     if nuevo not in ESTADOS:
         raise HTTPException(status_code=422, detail="Estado inválido")
+    if origen in ORIGENES_ADMIN and not usuario:
+        # Ningún cambio administrativo sin saber quién lo hizo
+        raise ValueError("Un cambio de estado administrativo necesita el usuario que lo hace.")
+    anterior = {}
 
     async def operacion(session):
         pedido = await db.pedidos.find_one({"_id": pedido_id}, session=session)
@@ -233,6 +277,8 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
             return pedido, False
         if nuevo not in TRANSICIONES.get(actual, set()):
             raise HTTPException(status_code=409, detail=f"Un pedido {actual} no puede pasar a {nuevo}.")
+        if nuevo == "pagado" and (falta := envio_pendiente(pedido)):
+            raise HTTPException(status_code=409, detail={"codigo": "envio_pendiente", "mensaje": falta})
 
         stock_estado = pedido.get("stock_estado")
         momento = ahora()
@@ -250,7 +296,7 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
             "cancelado": "Pedido cancelado.",
         }.get(nuevo)
         if devolver:
-            texto = f"{texto or 'Cambio de estado.'} Stock devuelto."
+            texto = f"{_con_punto(texto or 'Cambio de estado.')} Stock devuelto."
         entrada = {"estado": nuevo, "fecha": momento, "motivo": texto, "origen": origen}
         if usuario:
             entrada["usuario"] = usuario
@@ -268,10 +314,107 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
                 if ObjectId.is_valid(pid):
                     await db.productos.update_one({"_id": ObjectId(pid)}, {"$inc": {"stock": cantidad}},
                                                   session=session)
+        anterior["estado"] = actual
         return actualizado, True
 
     async with client.start_session() as session:
-        return await session.with_transaction(operacion)
+        actualizado, hubo_cambio = await session.with_transaction(operacion)
+    if hubo_cambio and origen in ORIGENES_ADMIN:
+        await _auditar("pedido_estado", actualizado, usuario=usuario, usuario_id=usuario_id, origen=origen, ip=ip, agente=agente,
+                       desde=anterior["estado"], hasta=nuevo)
+    return actualizado, hubo_cambio
+
+
+# ---------------------------------------------------------------------------
+# Envío a cotizar (Andreani todavía no da precios: se cotiza a mano)
+# ---------------------------------------------------------------------------
+# Solo mientras el pedido espera el pago. Nunca cambia items ni precios: el
+# total pasa a ser productos + envío, el total original queda en
+# `total_original` y cada cambio queda en `envio_historial` y en la auditoría.
+# Después de cargar el costo hay que marcar que quien compra lo aceptó; hasta
+# entonces el pedido no se puede pasar a pagado (ver envio_pendiente).
+COSTO_ENVIO_MAXIMO = 10_000_000
+
+
+def _error_envio(mensaje: str, codigo: str = "envio") -> HTTPException:
+    return HTTPException(status_code=409, detail={"codigo": codigo, "mensaje": mensaje})
+
+
+async def cotizar_envio(pedido_id: ObjectId, costo: int, *, costo_visto: int | None, usuario: str,
+                        origen: str = "panel", ip: str | None = None,
+                        agente: str | None = None, usuario_id: ObjectId | None = None) -> tuple[dict, bool]:
+    """Carga (o corrige) el costo de envío cotizado. Devuelve (pedido, hubo_cambio)."""
+    if not usuario:
+        raise ValueError("Cotizar el envío necesita el usuario que lo hace.")
+    if not 0 <= costo <= COSTO_ENVIO_MAXIMO:
+        raise HTTPException(status_code=422, detail="El costo de envío no es válido.")
+    pedido = await db.pedidos.find_one({"_id": pedido_id})
+    if pedido is None:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    entrega = pedido.get("entrega") or {}
+    if entrega.get("costo_estado") not in ("a_cotizar", "cotizado"):
+        raise _error_envio("Este pedido no tiene un envío para cotizar.")
+    if pedido.get("estado") != "pendiente_pago":
+        raise _error_envio("El costo de envío solo se carga antes de confirmar el pago.")
+    actual = pedido.get("costo_envio")
+    if costo_visto != actual:
+        raise _error_envio("El costo de envío cambió mientras lo mirabas. Recargá la página.", "envio_cambio")
+    if entrega.get("costo_estado") == "cotizado" and actual == costo:
+        return pedido, False
+    subtotal = pedido.get("subtotal")
+    if subtotal is None:
+        raise _error_envio("Este pedido no tiene guardado el subtotal de productos: no se puede sumar el envío.")
+
+    momento = ahora()
+    total = subtotal + costo
+    registro = {"fecha": momento, "usuario": usuario, "origen": origen, "accion": "cotizado",
+                "costo_anterior": actual, "costo": costo, "total_anterior": pedido.get("total"), "total": total}
+    cambios = {"costo_envio": costo, "total": total, "actualizado": momento,
+               "entrega.costo": costo, "entrega.costo_estado": "cotizado", "entrega.costo_aceptado": False,
+               "entrega.cotizacion": "manual"}
+    if "total_original" not in pedido:
+        cambios["total_original"] = pedido.get("total")   # el total del momento de la compra
+    resultado = await db.pedidos.update_one(
+        {"_id": pedido_id, "estado": "pendiente_pago", "costo_envio": actual,
+         "entrega.costo_estado": entrega.get("costo_estado")},
+        {"$set": cambios, "$push": {"envio_historial": registro}})
+    if resultado.modified_count != 1:
+        raise _error_envio("El pedido cambió mientras lo mirabas. Recargá la página.", "envio_cambio")
+    actualizado = await db.pedidos.find_one({"_id": pedido_id})
+    await _auditar("pedido_envio", actualizado, usuario=usuario, usuario_id=usuario_id, origen=origen, ip=ip, agente=agente,
+                   costo=costo, costo_anterior=actual, total=total)
+    return actualizado, True
+
+
+async def aceptar_envio(pedido_id: ObjectId, *, costo_visto: int, usuario: str, origen: str = "panel",
+                        ip: str | None = None, agente: str | None = None,
+                        usuario_id: ObjectId | None = None) -> dict:
+    """Registra que quien compra aceptó el costo cotizado (el que se ve en pantalla)."""
+    if not usuario:
+        raise ValueError("Registrar la aceptación necesita el usuario que lo hace.")
+    pedido = await db.pedidos.find_one({"_id": pedido_id})
+    if pedido is None:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    entrega = pedido.get("entrega") or {}
+    if pedido.get("estado") != "pendiente_pago" or entrega.get("costo_estado") != "cotizado":
+        raise _error_envio("No hay un costo de envío cotizado para aceptar en este pedido.")
+    if entrega.get("costo_aceptado") is not False:   # ya aceptado, o no hacía falta
+        return pedido
+    if pedido.get("costo_envio") != costo_visto:
+        raise _error_envio("El costo de envío cambió mientras lo mirabas. Recargá la página.", "envio_cambio")
+    momento = ahora()
+    resultado = await db.pedidos.update_one(
+        {"_id": pedido_id, "estado": "pendiente_pago", "costo_envio": costo_visto,
+         "entrega.costo_estado": "cotizado", "entrega.costo_aceptado": {"$ne": True}},
+        {"$set": {"entrega.costo_aceptado": True, "actualizado": momento},
+         "$push": {"envio_historial": {"fecha": momento, "usuario": usuario, "origen": origen,
+                                       "accion": "aceptado", "costo": costo_visto, "total": pedido.get("total")}}})
+    if resultado.modified_count != 1:
+        raise _error_envio("El pedido cambió mientras lo mirabas. Recargá la página.", "envio_cambio")
+    actualizado = await db.pedidos.find_one({"_id": pedido_id})
+    await _auditar("pedido_envio_aceptado", actualizado, usuario=usuario, usuario_id=usuario_id, origen=origen, ip=ip, agente=agente,
+                   costo=costo_visto)
+    return actualizado
 
 
 # ---------------------------------------------------------------------------
@@ -324,4 +467,8 @@ def publico(pedido: dict) -> dict:
     """Pedido listo para JSON (sin la clave de idempotencia)."""
     salida = {k: v for k, v in pedido.items() if k != "clave_idempotencia"}
     salida["_id"] = str(pedido["_id"])
+    # Las notas internas del panel tienen un id ObjectId: JSON no lo entiende
+    if pedido.get("notas_internas"):
+        salida["notas_internas"] = [{**n, "id": str(n["id"])} if isinstance(n.get("id"), ObjectId) else n
+                                    for n in pedido["notas_internas"]]
     return salida

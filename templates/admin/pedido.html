@@ -53,7 +53,11 @@
       {% for a in p.acciones %}
       <button class="boton {% if a.principal %}boton--accion{% elif a.peligro %}boton--peligro{% else %}boton--borde{% endif %}"
               type="button" data-accion="{{ a.estado }}" data-texto-accion="{{ a.texto }}"
-              data-consecuencia="{{ a.consecuencia }}" {% if a.pide_motivo %}data-pide-motivo{% endif %}>{{ a.texto }}</button>
+              data-consecuencia="{{ a.consecuencia }}" {% if a.pide_motivo %}data-pide-motivo{% endif %}
+              {% if a.bloqueo %}disabled aria-describedby="bloqueo-{{ a.estado }}"{% endif %}>{{ a.texto }}</button>
+      {% endfor %}
+      {% for a in p.acciones if a.bloqueo %}
+      <p class="acciones__bloqueo" id="bloqueo-{{ a.estado }}">{{ a.bloqueo }}</p>
       {% endfor %}
     </div>
     {% else %}
@@ -89,11 +93,14 @@
         <div><dt>Productos</dt><dd>{{ p.subtotal | pesos }}</dd></div>
         <div><dt>Envío</dt><dd>
           {% if p.entrega and p.entrega.costo_estado == "a_cotizar" %}a cotizar
-          {% elif p.costo_envio is not none %}{{ p.costo_envio | pesos if p.costo_envio else "sin costo" }}
+          {% elif p.costo_envio is not none %}{{ p.costo_envio | pesos if p.costo_envio else "sin costo" }}{% if p.entrega and p.entrega.costo_aceptado is sameas false %} (falta que lo acepte){% endif %}
           {% else %}—{% endif %}</dd></div>
         {% endif %}
         <div class="totales__total"><dt>Total</dt><dd>{{ p.total | pesos }}</dd></div>
       </dl>
+      {% if p.total_original is not none and p.total_original != p.total %}
+      <p class="tarjeta__ayuda">Al comprar, el total era {{ p.total_original | pesos }} (sin el envío, que estaba a cotizar).</p>
+      {% endif %}
       <p class="tarjeta__ayuda">Precios del momento de la compra. No se pueden cambiar desde el panel.
         {% if not p.precios_completos %}Este pedido es anterior al registro de precios por producto: solo se guardó el total.{% endif %}</p>
     </section>
@@ -114,8 +121,45 @@
       {% if p.entrega.metodo == "andreani_sucursal" %}
       <p class="tarjeta__ayuda">La sucursal de Andreani se elige junto con quien compra, según su código postal.</p>
       {% endif %}
-      {% if p.entrega.costo_estado == "a_cotizar" %}
-      <p class="tarjeta__ayuda">El costo de envío todavía no se calcula en la tienda: hay que cotizarlo y avisarlo antes de cobrar.</p>
+      {% set e = p.entrega %}
+      {% if e.costo_estado in ("a_cotizar", "cotizado") %}
+      <div class="envio" data-envio data-costo="{{ p.costo_envio if p.costo_envio is not none else '' }}" data-subtotal="{{ p.subtotal if p.subtotal is not none else '' }}">
+        {% if e.costo_estado == "a_cotizar" %}
+        <p class="envio__estado envio__estado--falta">Costo de envío: falta cotizarlo.</p>
+        <p class="tarjeta__ayuda">La tienda todavía no calcula el envío por Andreani. Cotizalo, cargalo acá y avisale el costo a quien compra: no se puede confirmar el pago hasta que lo acepte.</p>
+        {% elif e.costo_aceptado is sameas false %}
+        <p class="envio__estado envio__estado--espera">Envío cotizado en {{ p.costo_envio | pesos }}. Falta que quien compra lo acepte.</p>
+        <p class="tarjeta__ayuda">El total a cobrar queda en {{ p.total | pesos }}. Avisale el costo y, cuando te confirme, marcalo como aceptado.</p>
+        {% else %}
+        <p class="envio__estado envio__estado--listo">Envío de {{ p.costo_envio | pesos }} aceptado por quien compra.</p>
+        {% endif %}
+
+        {% if e.cotizable %}
+        {% if e.costo_estado == "cotizado" and e.costo_aceptado is sameas false %}
+        <div class="acciones">
+          <button class="boton boton--accion" type="button" data-envio-aceptar>Quien compra aceptó el costo</button>
+          {% if e.aviso_whatsapp %}
+          <a class="boton boton--borde" href="{{ e.aviso_whatsapp }}" target="_blank" rel="noopener">Avisar el costo por WhatsApp</a>
+          {% endif %}
+        </div>
+        <p class="formulario__error" data-envio-aceptar-error role="alert"></p>
+        {% endif %}
+
+        {% if e.costo_estado == "cotizado" %}<details class="envio__corregir"><summary>Corregir el costo de envío</summary>{% endif %}
+        <form class="formulario envio__form" data-envio-form novalidate>
+          <div class="campo">
+            <label class="campo__etiqueta" for="costo-envio">{% if e.costo_estado == "cotizado" %}Nuevo costo de envío{% else %}Costo de envío{% endif %}, en pesos</label>
+            <input class="campo__control" id="costo-envio" name="costo" type="text" inputmode="numeric" autocomplete="off"
+                   maxlength="12" aria-describedby="vista-envio error-envio" placeholder="Por ejemplo: 6500">
+            <p class="envio__vista" id="vista-envio" data-envio-vista aria-live="polite">Total con envío: se calcula al escribir el costo.</p>
+            <p class="campo__error" id="error-envio" role="alert"></p>
+          </div>
+          <p class="tarjeta__ayuda">El total pasa a ser productos ({{ p.subtotal | pesos }}) más el envío. Los precios de los productos no cambian y el cambio queda en el historial.{% if e.costo_estado == "cotizado" %} Si corregís el costo, quien compra tiene que volver a aceptarlo.{% endif %}</p>
+          <button class="boton boton--borde" type="submit">Guardar el costo de envío</button>
+        </form>
+        {% if e.costo_estado == "cotizado" %}</details>{% endif %}
+        {% endif %}
+      </div>
       {% endif %}
       {% else %}
       <p class="vacio">Pedido del carrito anterior: no guardó datos de entrega. Coordinalos con quien compra.</p>
@@ -146,7 +190,10 @@
       <h2 class="tarjeta__titulo" id="titulo-cliente">Cliente</h2>
       <dl class="datos">
         <div><dt>Nombre</dt><dd>{{ p.cliente.nombre or "—" }}</dd></div>
-        <div><dt>Teléfono</dt><dd>{% if p.cliente.telefono %}<a href="tel:{{ p.cliente.telefono_link }}">{{ p.cliente.telefono }}</a>{% else %}—{% endif %}</dd></div>
+        <div><dt>Teléfono</dt><dd>
+          {% if p.cliente.whatsapp %}<a href="{{ p.cliente.whatsapp }}" target="_blank" rel="noopener" aria-label="Escribir por WhatsApp al {{ p.cliente.telefono }}">{{ p.cliente.telefono }}</a> <span class="dato-nota">WhatsApp</span>
+          {% elif p.cliente.telefono %}{{ p.cliente.telefono }} <span class="dato-nota">No se pudo armar el enlace de WhatsApp: puede faltar el código de área.</span>
+          {% else %}—{% endif %}</dd></div>
         <div><dt>Email</dt><dd>{% if p.cliente.email %}<a href="mailto:{{ p.cliente.email }}">{{ p.cliente.email }}</a>{% else %}—{% endif %}</dd></div>
         <div><dt>DNI</dt><dd>{{ p.cliente.dni or "—" }}</dd></div>
       </dl>

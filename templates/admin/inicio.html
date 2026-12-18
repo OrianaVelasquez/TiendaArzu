@@ -50,7 +50,8 @@
     <li class="tarea"><a class="tarea__enlace" href="/admin/pedidos?estado=pendiente_pago">
       <span class="tarea__que">{{ c.pendiente_pago }} {{ "pedido espera" if c.pendiente_pago == 1 else "pedidos esperan" }} que confirmes el pago</span>
       <span class="tarea__texto">El stock queda reservado hasta que lo confirmes o venza la reserva.
-        {% if t.a_cotizar %}{{ t.a_cotizar }} {{ "tiene" if t.a_cotizar == 1 else "tienen" }} el envío a cotizar: avisá el costo antes de cobrar.{% endif %}</span>
+        {% if t.a_cotizar %}{{ t.a_cotizar }} {{ "tiene" if t.a_cotizar == 1 else "tienen" }} el envío a cotizar: cargá el costo y avisalo antes de cobrar.{% endif %}
+        {% if t.por_aceptar %}{{ t.por_aceptar }} {{ "espera" if t.por_aceptar == 1 else "esperan" }} que quien compra acepte el costo de envío.{% endif %}</span>
     </a></li>
     {% endif %}
     {% if c.pagado %}

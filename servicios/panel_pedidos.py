@@ -1,14 +1,15 @@
 """Pedidos en el panel (etapa B): listado, búsqueda, detalle, notas internas y tablero.
 
-Este módulo solo LEE pedidos y productos, salvo dos operaciones:
-- cambiar el estado: lo hace servicios.pedidos.cambiar_estado, que valida la
-  transición, mueve el stock una sola vez y deja el historial;
+Este módulo solo LEE pedidos y productos, salvo una operación propia:
 - agregar una nota interna: $push sobre `notas_internas` (nunca edita ni
   borra las anteriores).
+Cambiar el estado y cargar el costo de un envío a cotizar los hace
+servicios.pedidos (validan, dejan historial y auditan).
 Nada de lo que hay acá escribe items, precios, totales ni datos de quien compra.
 """
 
 import re
+from urllib.parse import quote
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
@@ -16,7 +17,7 @@ from bson import ObjectId
 
 import config
 from database import db
-from servicios.pedidos import PAGADOS, TRANSICIONES, ahora
+from servicios.pedidos import PAGADOS, TRANSICIONES, ahora, envio_pendiente
 
 # Hora de Argentina (UTC-3, sin horario de verano)
 ARGENTINA = timezone(timedelta(hours=-3))
@@ -115,6 +116,43 @@ def nombre_mes(momento: datetime | None = None) -> str:
 
 
 # ---------------------------------------------------------------------------
+# WhatsApp
+# ---------------------------------------------------------------------------
+def whatsapp(telefono: str | None) -> str | None:
+    """Número para https://wa.me/ (solo dígitos, con código de país), o None.
+
+    Los teléfonos argentinos se guardan como los escribe quien compra
+    ("0351 15-123-4567", "+54 9 351 1234567", "351 1234567"...). WhatsApp
+    necesita 54 + 9 + código de área sin 0 + número sin 15. Si no se puede
+    armar con seguridad (por ejemplo, falta el código de área), devuelve None
+    en lugar de adivinar.
+    """
+    if not telefono:
+        return None
+    crudo = telefono.strip()
+    digitos = re.sub(r"\D", "", crudo)
+    if crudo.startswith("+") and not digitos.startswith("54"):
+        # Número de otro país, ya con su código: se usa tal cual
+        return digitos if 8 <= len(digitos) <= 15 else None
+    if digitos.startswith("00"):
+        return None   # prefijo internacional sin "+": demasiado ambiguo
+    if digitos.startswith("54"):
+        digitos = digitos[2:]
+        if digitos.startswith("9"):
+            digitos = digitos[1:]
+    digitos = digitos.removeprefix("0")
+    if len(digitos) == 12:
+        # Código de área (2 a 4 cifras) + 15 + número local: se saca el 15
+        for largo in (2, 3, 4):
+            if digitos[largo:largo + 2] == "15":
+                digitos = digitos[:largo] + digitos[largo + 2:]
+                break
+    if len(digitos) != 10:
+        return None
+    return "549" + digitos
+
+
+# ---------------------------------------------------------------------------
 # Qué pide atención en cada pedido
 # ---------------------------------------------------------------------------
 def atencion(pedido: dict, momento: datetime | None = None) -> list[dict]:
@@ -135,10 +173,15 @@ def atencion(pedido: dict, momento: datetime | None = None) -> list[dict]:
             elif vence <= momento + timedelta(hours=config.RESERVA_AVISO_HORAS):
                 motivos.append({"clave": "por_vencer", "urgente": True,
                                 "texto": f"La reserva vence {relativo(vence, momento)}"})
-        if (pedido.get("entrega") or {}).get("costo_estado") == "a_cotizar":
+        entrega = pedido.get("entrega") or {}
+        if entrega.get("costo_estado") == "a_cotizar":
             motivos.append({"clave": "cotizar", "urgente": False,
                             "texto": "Cotizar el envío y avisar el costo antes de cobrar"})
-        motivos.append({"clave": "cobrar", "urgente": False, "texto": "Confirmar el pago"})
+        elif envio_pendiente(pedido):
+            motivos.append({"clave": "aceptar_envio", "urgente": False,
+                            "texto": "Esperar que quien compra acepte el costo de envío"})
+        else:
+            motivos.append({"clave": "cobrar", "urgente": False, "texto": "Confirmar el pago"})
     elif estado == "pagado":
         motivos.append({"clave": "preparar", "urgente": False, "texto": "Pagado: empezar a prepararlo"})
     elif estado == "preparando":
@@ -219,7 +262,7 @@ def _consulta(f: dict, *, con_estado: bool = True) -> dict:
 PROYECCION_LISTA = {
     "numero": 1, "creado": 1, "estado": 1, "stock_estado": 1, "reserva_vence": 1,
     "comprador.nombre": 1, "nombre": 1, "items.cantidad": 1, "total": 1,
-    "entrega.metodo": 1, "entrega.nombre": 1, "entrega.costo_estado": 1,
+    "entrega.metodo": 1, "entrega.nombre": 1, "entrega.costo_estado": 1, "entrega.costo_aceptado": 1,
 }
 
 
@@ -295,8 +338,8 @@ def _consecuencia(nuevo: str, p: dict, unidades: int) -> str:
         texto = ("El stock reservado queda descontado del todo y la reserva deja de vencer."
                  if stock_estado == "reservado" else
                  "Este pedido es anterior al sistema de stock: confirmar el pago no cambia el stock.")
-        if (p.get("entrega") or {}).get("costo_estado") == "a_cotizar":
-            texto += " El envío todavía figura a cotizar: confirmá el costo con quien compra antes de cobrar."
+        if (p.get("entrega") or {}).get("costo_estado") == "cotizado":
+            texto += f" Se cobra {pesos(p.get('total'))}: productos más el envío cotizado."
         return texto
     if nuevo == "preparando":
         return "Indica que empezaste a armar el pedido. El stock no cambia."
@@ -340,8 +383,11 @@ def detalle(p: dict) -> dict:
             principal = candidato
             break
     unidades = sum(int(i.get("cantidad") or 0) for i in p.get("items") or [])
+    falta_envio = envio_pendiente(p)
     acciones = [{"estado": e, "texto": BOTONES[e], "principal": e == principal,
                  "peligro": e == "cancelado", "pide_motivo": e == "cancelado",
+                 # El servidor rechaza cobrar sin envío definido; el botón lo avisa antes
+                 "bloqueo": falta_envio if e == "pagado" else None,
                  "consecuencia": _consecuencia(e, p, unidades)} for e in siguientes]
     acciones.sort(key=lambda a: (not a["principal"], a["peligro"]))
     historial = [{
@@ -352,6 +398,32 @@ def detalle(p: dict) -> dict:
         "origen": ORIGENES.get(h.get("origen"), h.get("origen") or ""),
         "usuario": h.get("usuario"),
     } for h in p.get("historial") or []]
+    # Los cambios del costo de envío se intercalan en el mismo hilo, por fecha
+    for e in p.get("envio_historial") or []:
+        if e.get("accion") == "aceptado":
+            titulo, texto = "Envío aceptado", f"Quien compra aceptó el envío de {pesos(e.get('costo'))}."
+        elif e.get("costo_anterior") is None:
+            titulo = "Envío cotizado"
+            texto = f"Envío: {pesos(e.get('costo'))}. Total: de {pesos(e.get('total_anterior'))} a {pesos(e.get('total'))}."
+        else:
+            titulo = "Envío corregido"
+            texto = (f"Envío: de {pesos(e.get('costo_anterior'))} a {pesos(e.get('costo'))}. "
+                     f"Total: de {pesos(e.get('total_anterior'))} a {pesos(e.get('total'))}.")
+        historial.append({"estado": "envio", "estado_nombre": titulo, "fecha": e.get("fecha"), "motivo": texto,
+                          "origen": ORIGENES.get(e.get("origen"), e.get("origen") or ""),
+                          "usuario": e.get("usuario")})
+    historial.sort(key=lambda h: _utc(h["fecha"]) if h.get("fecha") else momento)
+    telefono = comprador.get("telefono") or p.get("telefono")
+    numero_wa = whatsapp(telefono)
+    nombre = (comprador.get("nombre") or p.get("nombre") or "").split(" ")[0]
+    numero = p.get("numero") or str(p["_id"])
+    aviso_envio = None
+    if numero_wa and entrega.get("costo_estado") == "cotizado" and entrega.get("costo_aceptado") is False:
+        # Mensaje listo para mandar el costo; se edita en WhatsApp antes de enviarlo
+        aviso_envio = "https://wa.me/{}?text={}".format(numero_wa, quote(
+            f"¡Hola{' ' + nombre if nombre else ''}! El envío de tu pedido {numero} cuesta "
+            f"{pesos(p.get('costo_envio'))}. El total queda en {pesos(p.get('total'))} "
+            f"({pesos(p.get('subtotal'))} de productos más el envío). ¿Lo confirmás?"))
     notas = sorted(p.get("notas_internas") or [], key=lambda n: n.get("fecha") or momento, reverse=True)
     return {
         "_id": str(p["_id"]),
@@ -373,8 +445,8 @@ def detalle(p: dict) -> dict:
         "reserva_vence": p.get("reserva_vence"),
         "cliente": {
             "nombre": comprador.get("nombre") or p.get("nombre"),
-            "telefono": comprador.get("telefono") or p.get("telefono"),
-            "telefono_link": re.sub(r"[^\d+]", "", comprador.get("telefono") or p.get("telefono") or ""),
+            "telefono": telefono,
+            "whatsapp": f"https://wa.me/{numero_wa}" if numero_wa else None,
             "email": comprador.get("email"),
             "dni": comprador.get("dni"),
         },
@@ -389,7 +461,14 @@ def detalle(p: dict) -> dict:
             "direccion": entrega.get("direccion") or {},
             "costo_estado": entrega.get("costo_estado"),
             "costo": entrega.get("costo"),
+            "costo_aceptado": entrega.get("costo_aceptado"),
+            "cotizacion": entrega.get("cotizacion"),
+            # Se puede cargar o corregir el costo mientras el pedido espera el pago
+            "cotizable": estado == "pendiente_pago" and entrega.get("costo_estado") in ("a_cotizar", "cotizado")
+                         and p.get("subtotal") is not None,
+            "aviso_whatsapp": aviso_envio,
         } if entrega else None,
+        "total_original": p.get("total_original"),
         "nota_cliente": p.get("notas"),
         "notas_internas": notas,
         "historial": historial,
@@ -496,6 +575,8 @@ async def tablero(*, con_pedidos: bool, con_productos: bool) -> dict:
         cuentas = await conteos()
         a_cotizar = await db.pedidos.count_documents({"$and": [de_la_tienda(), {
             "estado": "pendiente_pago", "entrega.costo_estado": "a_cotizar"}]})
+        por_aceptar = await db.pedidos.count_documents({"$and": [de_la_tienda(), {
+            "estado": "pendiente_pago", "entrega.costo_estado": "cotizado", "entrega.costo_aceptado": False}]})
         ultimos = await db.pedidos.find(de_la_tienda(), PROYECCION_LISTA).sort(
             [("creado", -1), ("_id", -1)]).limit(6).to_list()
         datos.update({
@@ -504,6 +585,7 @@ async def tablero(*, con_pedidos: bool, con_productos: bool) -> dict:
             "cerrados": {e: cuentas.get(e, 0) for e in ("cancelado", "vencido")},
             "por_vencer": await reservas_por_vencer(momento),
             "a_cotizar": a_cotizar,
+            "por_aceptar": por_aceptar,
             "ventas": await ventas_del_mes(momento),
             "ultimos": [_fila(p, momento) for p in ultimos],
         })

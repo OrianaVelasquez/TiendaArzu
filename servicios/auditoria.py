@@ -28,6 +28,8 @@ ACCIONES = {
     # datos de quien compra ni el texto de la nota o del motivo.
     "pedido_estado": "Cambió el estado de un pedido",
     "pedido_nota": "Agregó una nota interna a un pedido",
+    "pedido_envio": "Cargó el costo de envío de un pedido",
+    "pedido_envio_aceptado": "Registró que quien compra aceptó el costo de envío",
 }
 
 
@@ -66,7 +68,10 @@ def _resumen(evento: dict) -> str | None:
         desde = NOMBRES_ESTADO.get(detalle.get("desde"), detalle.get("desde"))
         hasta = NOMBRES_ESTADO.get(detalle.get("hasta"), detalle.get("hasta"))
         return f"{detalle['numero']}: de {desde} a {hasta}"
-    if evento["accion"] == "pedido_nota" and detalle.get("numero"):
+    if evento["accion"] == "pedido_envio" and detalle.get("numero"):
+        from servicios.panel_pedidos import pesos
+        return f"{detalle['numero']}: envío {pesos(detalle.get('costo'))}, total {pesos(detalle.get('total'))}"
+    if evento["accion"] in ("pedido_nota", "pedido_envio_aceptado") and detalle.get("numero"):
         return detalle["numero"]
     return None
 

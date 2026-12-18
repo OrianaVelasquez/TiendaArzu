@@ -1,11 +1,11 @@
 from typing import Annotated
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from database import db
 from models.pedido import CambioEstado, Pedido
-from security import get_current_user
+from security import usuario_con_permiso
 from servicios import pedidos as servicio
 
 router = APIRouter(prefix="/pedidos", tags=["pedidos"])
@@ -29,7 +29,12 @@ async def crear_pedido(
     }
 
 
-@router.get("/", dependencies=[Depends(get_current_user)])  # ve todos
+# Ver y cambiar pedidos exige una cuenta activa de la tienda con permiso "pedidos"
+# (el mismo que usa el panel), no solo un token bien firmado.
+puede_pedidos = usuario_con_permiso("pedidos")
+
+
+@router.get("/", dependencies=[Depends(puede_pedidos)])  # ve todos
 async def listar(estado: str | None = None):
     filtro = {}
     if estado is not None:
@@ -49,14 +54,19 @@ async def _buscar(referencia: str) -> dict:
     return pedido
 
 
-@router.get("/{referencia}", dependencies=[Depends(get_current_user)])
+@router.get("/{referencia}", dependencies=[Depends(puede_pedidos)])
 async def ver(referencia: str):
     return servicio.publico(await _buscar(referencia))
 
 
-@router.patch("/{referencia}/estado", dependencies=[Depends(get_current_user)])
-async def cambiar_estado(referencia: str, cambio: CambioEstado):
+@router.patch("/{referencia}/estado")
+async def cambiar_estado(referencia: str, cambio: CambioEstado, request: Request,
+                         usuario: dict = Depends(puede_pedidos)):
     pedido = await _buscar(referencia)
+    # origen "api": el servicio deja el usuario en el historial y registra el
+    # cambio en la auditoría (igual que desde el panel).
     actualizado, hubo_cambio = await servicio.cambiar_estado(
-        pedido["_id"], cambio.estado, motivo=cambio.motivo, origen="panel")
+        pedido["_id"], cambio.estado, motivo=cambio.motivo, origen="api",
+        usuario=usuario["username"], usuario_id=usuario["_id"], ip=request.client.host if request.client else None,
+        agente=request.headers.get("user-agent", "")[:200])
     return {"pedido": servicio.publico(actualizado), "cambio": hubo_cambio}

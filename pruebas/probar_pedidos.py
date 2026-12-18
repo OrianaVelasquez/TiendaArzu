@@ -7,6 +7,7 @@ se crea al empezar y se elimina al terminar.
 """
 
 import asyncio
+import secrets
 import os
 import sys
 import uuid
@@ -22,7 +23,8 @@ from bson import ObjectId  # noqa: E402
 
 from database import client, db  # noqa: E402
 from main import app  # noqa: E402
-from security import crear_token  # noqa: E402
+import config  # noqa: E402
+from security import crear_token, hashear  # noqa: E402
 from servicios import pedidos as servicio  # noqa: E402
 
 assert db.name == BASE and BASE != "mi_tienda"
@@ -52,6 +54,10 @@ def pedido(*items, **extra):
 
 async def main():
     await servicio.asegurar_indices()
+    # La API de pedidos exige una cuenta real y activa con permiso "pedidos":
+    # se crea en esta base descartable (la contraseña no se usa, es aleatoria).
+    await db.usuarios.insert_one({"username": "pruebas", "password": hashear(secrets.token_urlsafe(24)),
+                                  "rol": "duena", "tienda_id": config.TIENDA_ID})
     token = crear_token("pruebas")
     auth = {"Authorization": f"Bearer {token}"}
     transporte = httpx.ASGITransport(app=app)
@@ -201,7 +207,7 @@ async def main():
     comprobar("migración no toca el stock", await stock(viejo_ok) == stock_antes)
     resumen = await mig.migrar(aplicar=True)
     comprobar("volver a migrar no hace nada", resumen["a_migrar"] == 0)
-    r = await servicio.cambiar_estado(ids_viejos[0], "cancelado")
+    r = await servicio.cambiar_estado(ids_viejos[0], "cancelado", usuario="pruebas")
     comprobar("cancelar un pedido migrado no suma stock que nunca se reservó", await stock(viejo_ok) == stock_antes)
     numeros = [p["numero"] async for p in db.pedidos.find({"numero": {"$exists": True}})]
     comprobar("números de pedido únicos", len(numeros) == len(set(numeros)))

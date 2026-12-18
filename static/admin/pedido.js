@@ -125,3 +125,73 @@ formNota?.addEventListener("submit", async (evento) => {
     ocupado(boton, false);
   }
 });
+
+/* ---------- Envío a cotizar ---------- */
+// El servidor recalcula el total (productos guardados + envío): acá solo se
+// muestra una vista previa mientras se escribe.
+const envio = document.querySelector("[data-envio]");
+const formEnvio = document.querySelector("[data-envio-form]");
+const campoCosto = document.getElementById("costo-envio");
+const vistaEnvio = document.querySelector("[data-envio-vista]");
+const errorEnvio = document.getElementById("error-envio");
+const costoVisto = envio?.dataset.costo === "" ? null : Number(envio?.dataset.costo);
+const subtotal = envio?.dataset.subtotal === "" ? null : Number(envio?.dataset.subtotal);
+const formatoPesos = (n) => `$ ${Math.round(n).toLocaleString("es-AR")}`;
+
+// "6.500", "$ 6500" o "6500" → 6500. Decimales o letras → null.
+function leerCosto(texto) {
+  const limpio = texto.replace(/[\s$]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "");
+  if (!/^\d{1,8}$/.test(limpio)) return null;
+  return Number(limpio);
+}
+
+campoCosto?.addEventListener("input", () => {
+  errorEnvio.textContent = "";
+  campoCosto.removeAttribute("aria-invalid");
+  const costo = leerCosto(campoCosto.value);
+  vistaEnvio.textContent = costo === null || subtotal === null
+    ? "Total con envío: se calcula al escribir el costo."
+    : `Total con envío: ${formatoPesos(subtotal + costo)} (${formatoPesos(subtotal)} de productos más ${formatoPesos(costo)} de envío).`;
+});
+
+formEnvio?.addEventListener("submit", async (evento) => {
+  evento.preventDefault();
+  const costo = leerCosto(campoCosto.value);
+  if (costo === null || costo > 10_000_000) {
+    errorEnvio.textContent = "Escribí el costo en pesos, sin centavos. Por ejemplo: 6500.";
+    campoCosto.setAttribute("aria-invalid", "true");
+    campoCosto.focus();
+    return;
+  }
+  const boton = formEnvio.querySelector("button[type=submit]");
+  ocupado(boton, true, "Guardando…");
+  try {
+    const r = await api(`/admin/api/pedidos/${encodeURIComponent(referencia)}/envio`, {
+      metodo: "POST", datos: { costo, costo_visto: costoVisto },
+    });
+    sessionStorage.setItem("aviso-panel",
+      `Listo: envío de ${formatoPesos(r.costo_envio)} guardado. El total de ${referencia} quedó en ${formatoPesos(r.total)}.`);
+    location.reload();
+  } catch (error) {
+    ocupado(boton, false);
+    errorEnvio.textContent = error.message;
+    campoCosto.setAttribute("aria-invalid", "true");
+  }
+});
+
+const aceptar = document.querySelector("[data-envio-aceptar]");
+const errorAceptar = document.querySelector("[data-envio-aceptar-error]");
+aceptar?.addEventListener("click", async () => {
+  errorAceptar.textContent = "";
+  ocupado(aceptar, true, "Guardando…");
+  try {
+    await api(`/admin/api/pedidos/${encodeURIComponent(referencia)}/envio/aceptado`, {
+      metodo: "POST", datos: { costo_visto: costoVisto },
+    });
+    sessionStorage.setItem("aviso-panel", `Listo: quedó registrado que quien compra aceptó el envío. Ya podés confirmar el pago de ${referencia}.`);
+    location.reload();
+  } catch (error) {
+    ocupado(aceptar, false);
+    errorAceptar.textContent = error.message;
+  }
+});

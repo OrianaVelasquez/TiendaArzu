@@ -730,7 +730,7 @@ input[type="date"].campo__control { min-height: 3rem; }
 .estado-pedido__pie .avisos-pedido { margin-top: 0.6rem; }
 .estado-pedido__pie .estado-pedido__reserva + .avisos-pedido { margin-top: 0.75rem; }
 .estado-pedido__info > .avisos-pedido:first-child { margin-top: 0; }
-.estado-pedido__pie .acciones { margin-top: 0; }
+.estado-pedido__pie .acciones { margin-top: 0; max-width: 26rem; }
 .estado-pedido__pie .estado-pedido__final { margin-top: 0; }
 
 .camino {
@@ -894,3 +894,24 @@ input[type="date"].campo__control { min-height: 3rem; }
   .pedido { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(17rem, 1fr); gap: 1.25rem; align-items: start; margin-top: 1.25rem; }
   .pedido__columna { display: flex; flex-direction: column; gap: 1.25rem; }
 }
+
+/* ---------- Envío a cotizar (cierre de la etapa B) ---------- */
+.envio { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--tarjeta-borde); }
+.envio__estado { font-weight: 700; padding-left: 1.1rem; position: relative; }
+.envio__estado::before {          /* cuenta del hilo: vacía, a medio camino o llena */
+  content: ""; position: absolute; left: 0; top: 0.4em;
+  width: 0.6rem; height: 0.6rem; border-radius: 50%;
+  border: 2px solid var(--hilo-hondo); background: var(--papel);
+}
+.envio__estado--espera::before { background: linear-gradient(90deg, var(--verde) 50%, var(--papel) 50%); border-color: var(--verde-hondo); }
+.envio__estado--listo::before { background: var(--verde); border-color: var(--verde-hondo); }
+.envio__vista { color: var(--cacao-suave); font-size: var(--t-sm); }
+.envio__form { margin-top: 0.75rem; }
+.envio__form .campo__control { max-width: 14rem; }
+.envio__corregir { margin-top: 1rem; }
+.envio__corregir summary { cursor: pointer; font-weight: 700; color: var(--verde-hondo); width: fit-content; }
+.envio__corregir summary:focus-visible { outline: 2px solid var(--verde-hondo); outline-offset: 3px; border-radius: 4px; }
+.acciones__bloqueo { flex-basis: 100%; color: var(--cacao-suave); font-size: var(--t-sm); max-width: 34ch; }
+.dato-nota { display: block; color: var(--cacao-suave); font-size: var(--t-chico); }
+.historial__paso--envio .historial__cuenta { background: var(--crema); border-color: var(--hilo-hondo); border-radius: 3px; }
+.boton:disabled:not([aria-busy="true"]) { cursor: not-allowed; }

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 import config
-from models.pedido import CambioEstadoPanel, NotaInterna
+from models.pedido import CambioEstadoPanel, CostoEnvio, EnvioAceptado, NotaInterna
 from models.usuario import CambioPassword, Ingreso
 from panel.seguridad import (agente, borrar_cookie, destino_seguro, ip_cliente, origen_permitido,
                              poner_cookie, requiere_csrf, requiere_permiso, requiere_sesion)
@@ -123,9 +123,9 @@ async def actividad(sesion: dict = Depends(requiere_permiso("auditoria"))):
 
 
 # ---------------------------------------------------------------------------
-# Pedidos (etapa B). El panel solo puede cambiar el estado y sumar notas
-# internas: no hay ninguna ruta que edite items, precios, totales ni los
-# datos de quien compra.
+# Pedidos (etapa B). El panel solo puede cambiar el estado, sumar notas
+# internas y cargar el costo de un envío "a cotizar": no hay ninguna ruta que
+# edite items, precios de productos ni los datos de quien compra.
 # ---------------------------------------------------------------------------
 async def _pedido(referencia: str) -> dict:
     pedido = await panel_pedidos.buscar(referencia)
@@ -159,13 +159,11 @@ async def cambiar_estado_pedido(referencia: str, datos: CambioEstadoPanel, reque
     # Valida la transición otra vez dentro de una transacción, mueve el stock
     # una sola vez y deja el historial. `esperado` evita actuar sobre una
     # pantalla vieja: si el pedido ya cambió, responde 409 sin tocar nada.
+    # La auditoría la registra el propio servicio (cualquier ruta queda auditada).
     actualizado, hubo_cambio = await servicio_pedidos.cambiar_estado(
         pedido["_id"], datos.estado, motivo=datos.motivo, origen="panel",
-        usuario=usuario["username"], esperado=datos.desde)
-    if hubo_cambio:
-        await auditoria.registrar("pedido_estado", usuario=usuario, ip=ip_cliente(request), agente=agente(request),
-                                  detalle={"numero": actualizado.get("numero") or str(actualizado["_id"]),
-                                           "desde": datos.desde, "hasta": datos.estado})
+        usuario=usuario["username"], usuario_id=usuario["_id"], esperado=datos.desde,
+        ip=ip_cliente(request), agente=agente(request))
     return {"ok": True, "cambio": hubo_cambio, "estado": actualizado["estado"],
             "estado_nombre": nombres.get(actualizado["estado"]), "stock_estado": actualizado.get("stock_estado")}
 
@@ -181,6 +179,36 @@ async def nota_interna(referencia: str, datos: NotaInterna, request: Request,
     await auditoria.registrar("pedido_nota", usuario=usuario, ip=ip_cliente(request), agente=agente(request),
                               detalle={"numero": pedido.get("numero") or str(pedido["_id"])})
     return {"ok": True, "nota": {"texto": nota["texto"], "fecha": nota["fecha"], "usuario": nota["usuario"]}}
+
+
+def _respuesta_envio(pedido: dict) -> dict:
+    entrega = pedido.get("entrega") or {}
+    return {"ok": True, "costo_envio": pedido.get("costo_envio"), "total": pedido.get("total"),
+            "costo_estado": entrega.get("costo_estado"), "costo_aceptado": bool(entrega.get("costo_aceptado"))}
+
+
+@router.post("/pedidos/{referencia}/envio")
+async def cotizar_envio(referencia: str, datos: CostoEnvio, request: Request,
+                        sesion: dict = Depends(requiere_permiso("pedidos"))):
+    """Carga o corrige el costo de un envío a cotizar. El servidor recalcula el
+    total, guarda el cambio en el historial del envío y lo audita."""
+    pedido = await _pedido(referencia)
+    actualizado, _ = await servicio_pedidos.cotizar_envio(
+        pedido["_id"], datos.costo, costo_visto=datos.costo_visto, usuario=sesion["usuario"]["username"],
+        usuario_id=sesion["usuario"]["_id"], origen="panel", ip=ip_cliente(request), agente=agente(request))
+    return _respuesta_envio(actualizado)
+
+
+@router.post("/pedidos/{referencia}/envio/aceptado")
+async def envio_aceptado(referencia: str, datos: EnvioAceptado, request: Request,
+                         sesion: dict = Depends(requiere_permiso("pedidos"))):
+    """Registra que quien compra aceptó el costo cotizado. Recién entonces se
+    puede confirmar el pago."""
+    pedido = await _pedido(referencia)
+    actualizado = await servicio_pedidos.aceptar_envio(
+        pedido["_id"], costo_visto=datos.costo_visto, usuario=sesion["usuario"]["username"],
+        usuario_id=sesion["usuario"]["_id"], origen="panel", ip=ip_cliente(request), agente=agente(request))
+    return _respuesta_envio(actualizado)
 
 
 @router.get("/{resto:path}", include_in_schema=False)

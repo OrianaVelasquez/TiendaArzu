@@ -7,6 +7,7 @@ cluster (nunca "mi_tienda"), que se elimina al terminar.
 """
 
 import asyncio
+import secrets
 import os
 import sys
 import uuid
@@ -21,7 +22,8 @@ from bson import ObjectId  # noqa: E402
 
 from database import db  # noqa: E402
 from main import app  # noqa: E402
-from security import crear_token  # noqa: E402
+import config  # noqa: E402
+from security import crear_token, hashear  # noqa: E402
 from servicios import pedidos as servicio  # noqa: E402
 
 assert db.name == BASE and BASE != "mi_tienda"
@@ -70,6 +72,10 @@ def compra(*items, entrega=None, **extra):
 
 async def main():
     await servicio.asegurar_indices()
+    # La API de pedidos exige una cuenta real y activa con permiso "pedidos":
+    # se crea en esta base descartable (la contraseña no se usa, es aleatoria).
+    await db.usuarios.insert_one({"username": "pruebas", "password": hashear(secrets.token_urlsafe(24)),
+                                  "rol": "duena", "tienda_id": config.TIENDA_ID})
     auth = {"Authorization": f"Bearer {crear_token('pruebas')}"}
     transporte = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transporte, base_url="http://prueba") as c:
@@ -188,7 +194,7 @@ async def main():
         r2 = await c.post("/checkout/pedidos", json=compra((a, 1), entrega={**SUCURSAL, "sucursal_id": "INVENTADA-1"}))
         doc2 = await db.pedidos.find_one({"_id": ObjectId(r2.json()["id"])})
         comprobar("sucursal: no guarda una sucursal que no se puede verificar", doc2["entrega"]["sucursal"] is None)
-        await servicio.cambiar_estado(ObjectId(r2.json()["id"]), "cancelado")
+        await servicio.cambiar_estado(ObjectId(r2.json()["id"]), "cancelado", usuario="pruebas")
 
         r = await c.post("/checkout/pedidos", json=compra((b, 1), entrega=RETIRO))
         d = r.json()
@@ -210,7 +216,7 @@ async def main():
         r = await c.post("/checkout/pedidos", json={**compra((a, 1)), "total": 1, "subtotal": 1,
                                                     "items": [{"producto_id": a, "cantidad": 1, "precio": 1}]})
         comprobar("precios enviados por el navegador se ignoran", r.status_code == 201 and r.json()["total"] == 1500, r.text)
-        await servicio.cambiar_estado(ObjectId(r.json()["id"]), "cancelado")
+        await servicio.cambiar_estado(ObjectId(r.json()["id"]), "cancelado", usuario="pruebas")
         s_a = await stock(a)
         r = await c.post("/checkout/pedidos", json=compra((a, 1), total_esperado=999))
         det = r.json().get("detail", {})
@@ -219,7 +225,7 @@ async def main():
                   and await stock(a) == s_a, r.text)
         r = await c.post("/checkout/pedidos", json=compra((a, 1), total_esperado=1500))
         comprobar("total esperado correcto → 201", r.status_code == 201)
-        await servicio.cambiar_estado(ObjectId(r.json()["id"]), "cancelado")
+        await servicio.cambiar_estado(ObjectId(r.json()["id"]), "cancelado", usuario="pruebas")
 
         # --- Duplicados (doble clic, reintentos) ---------------------------------
         c1 = await producto("Anillo Doble", 3, precio=800)
