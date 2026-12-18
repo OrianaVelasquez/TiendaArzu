@@ -1,0 +1,30 @@
+{# Piezas compartidas de las pantallas de pedidos. #}
+
+{% macro estado(clave, nombre) -%}
+<span class="estado estado--{{ clave }}"><span class="estado__cuenta" aria-hidden="true"></span>{{ nombre }}</span>
+{%- endmacro %}
+
+{# Lo primero que falta hacer con el pedido (o nada). #}
+{% macro falta(motivos) -%}
+{% if motivos %}
+{% set primero = motivos | selectattr("urgente") | first or motivos | first %}
+<span class="falta {% if primero.urgente %}falta--urgente{% endif %}">{{ primero.texto }}</span>
+{% else %}
+<span class="falta falta--nada">Nada pendiente</span>
+{% endif %}
+{%- endmacro %}
+
+{# Lista compacta de pedidos (inicio). #}
+{% macro lista(filas) -%}
+<ul class="pedidos-mini" role="list">
+  {% for f in filas %}
+  <li class="pedidos-mini__fila">
+    <a class="pedidos-mini__numero" href="/admin/pedidos/{{ f.ref }}">{{ f.numero }}</a>
+    <span class="pedidos-mini__cliente">{{ f.cliente }}</span>
+    <span class="pedidos-mini__total">{{ f.total | pesos }}</span>
+    <span class="pedidos-mini__estado">{{ estado(f.estado, f.estado_nombre) }}</span>
+    <span class="pedidos-mini__cuando">{{ f.creado | fecha_corta }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{%- endmacro %}

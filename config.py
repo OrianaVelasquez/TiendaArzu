@@ -42,3 +42,12 @@ COOKIE_SEGURA = os.environ.get("COOKIE_SEGURA", "1").strip() != "0"
 LOGIN_INTENTOS_USUARIO = _entero("LOGIN_INTENTOS_USUARIO", 5)    # por usuario
 LOGIN_INTENTOS_IP = _entero("LOGIN_INTENTOS_IP", 20)             # por dirección IP
 LOGIN_VENTANA_MINUTOS = _entero("LOGIN_VENTANA_MINUTOS", 15)     # se cuentan los fallos de este período
+
+# ------------------------------------------------- Panel: pedidos (etapa B)
+# Una reserva de stock aparece como "por vencer" cuando le quedan menos de
+# estas horas. Con la reserva de 48 h, 12 h deja medio día para cobrar.
+RESERVA_AVISO_HORAS = _entero("RESERVA_AVISO_HORAS", 12)
+
+# Stock bajo: productos con esta cantidad o menos (y más de cero).
+# Las piezas son hechas a mano y se hacen pocas de cada una.
+STOCK_BAJO = _entero("STOCK_BAJO", 2)

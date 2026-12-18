@@ -46,6 +46,9 @@ TRANSICIONES = {
 #   sin_reserva → pedido anterior a este sistema: nunca descontó stock
 LIBERAN_STOCK = {"cancelado", "vencido"}
 
+# Estados en los que el pago ya está confirmado (cuentan como venta).
+PAGADOS = ("pagado", "preparando", "despachado", "entregado")
+
 VERSION_ESQUEMA = 2
 
 
@@ -162,6 +165,7 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
         documento = {
             "numero": await siguiente_numero(session),
             "version_esquema": VERSION_ESQUEMA,
+            "tienda_id": config.TIENDA_ID,
             "creado": momento,
             "actualizado": momento,
             "comprador": comprador,
@@ -205,8 +209,14 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
 # Cambiar estado (con historial y devolución de stock una sola vez)
 # ---------------------------------------------------------------------------
 async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None = None,
-                         origen: str = "panel") -> tuple[dict, bool]:
-    """Devuelve (pedido, hubo_cambio). Repetir el mismo cambio no hace nada."""
+                         origen: str = "panel", usuario: str | None = None,
+                         esperado: str | None = None) -> tuple[dict, bool]:
+    """Devuelve (pedido, hubo_cambio). Repetir el mismo cambio no hace nada.
+
+    usuario   quién hizo el cambio desde el panel (queda en el historial)
+    esperado  estado que veía quien hizo el cambio: si el pedido ya está en
+              otro, no se toca (409). Evita actuar sobre una pantalla vieja.
+    """
     if nuevo not in ESTADOS:
         raise HTTPException(status_code=422, detail="Estado inválido")
 
@@ -215,6 +225,10 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
         if pedido is None:
             raise HTTPException(status_code=404, detail="Pedido no encontrado")
         actual = pedido.get("estado")
+        if esperado is not None and actual != esperado:
+            raise HTTPException(status_code=409, detail={
+                "codigo": "estado_cambio", "estado": actual,
+                "mensaje": "Este pedido cambió mientras lo mirabas. Recargá la página para ver cómo está ahora."})
         if actual == nuevo:
             return pedido, False
         if nuevo not in TRANSICIONES.get(actual, set()):
@@ -237,10 +251,12 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
         }.get(nuevo)
         if devolver:
             texto = f"{texto or 'Cambio de estado.'} Stock devuelto."
+        entrada = {"estado": nuevo, "fecha": momento, "motivo": texto, "origen": origen}
+        if usuario:
+            entrada["usuario"] = usuario
         actualizado = await db.pedidos.find_one_and_update(
             {"_id": pedido_id, "estado": actual, "stock_estado": stock_estado},
-            {"$set": cambios, "$push": {"historial": {
-                "estado": nuevo, "fecha": momento, "motivo": texto, "origen": origen}}},
+            {"$set": cambios, "$push": {"historial": entrada}},
             return_document=ReturnDocument.AFTER,
             session=session,
         )
@@ -289,6 +305,8 @@ INDICES = [
                                               "partialFilterExpression": {"clave_idempotencia": {"$type": "string"}}}),
     ("pedidos", [("estado", 1), ("reserva_vence", 1)], {"name": "reservas_por_vencer"}),
     ("pedidos", [("creado", -1)], {"name": "por_fecha"}),
+    # Listado del panel: filtrar por estado y ordenar por fecha
+    ("pedidos", [("estado", 1), ("creado", -1)], {"name": "por_estado_fecha"}),
 ]
 
 

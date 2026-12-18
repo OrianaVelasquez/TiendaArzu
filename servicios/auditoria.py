@@ -24,6 +24,10 @@ ACCIONES = {
     "password_fallida": "Contraseña actual incorrecta al intentar cambiarla",
     "sesion_cerrada": "Cerró una sesión abierta en otro dispositivo",
     "sesiones_cerradas": "Cerró las sesiones de otros dispositivos",
+    # Etapa B: pedidos. El detalle guarda solo el número y los estados, nunca
+    # datos de quien compra ni el texto de la nota o del motivo.
+    "pedido_estado": "Cambió el estado de un pedido",
+    "pedido_nota": "Agregó una nota interna a un pedido",
 }
 
 
@@ -54,8 +58,24 @@ async def registrar(accion: str, *, usuario: dict | str | None = None, ip: str |
         log.exception("No se pudo registrar la acción %s", accion)
 
 
+def _resumen(evento: dict) -> str | None:
+    """Una línea legible del detalle, para las listas de actividad."""
+    detalle = evento.get("detalle") or {}
+    if evento["accion"] == "pedido_estado" and detalle.get("numero"):
+        from servicios.panel_pedidos import NOMBRES_ESTADO
+        desde = NOMBRES_ESTADO.get(detalle.get("desde"), detalle.get("desde"))
+        hasta = NOMBRES_ESTADO.get(detalle.get("hasta"), detalle.get("hasta"))
+        return f"{detalle['numero']}: de {desde} a {hasta}"
+    if evento["accion"] == "pedido_nota" and detalle.get("numero"):
+        return detalle["numero"]
+    return None
+
+
 def _publico(evento: dict) -> dict:
+    detalle = evento.get("detalle") or {}
     return {
+        "resumen": _resumen(evento),
+        "pedido": detalle.get("numero") if evento["accion"].startswith("pedido_") else None,
         "fecha": evento["fecha"],
         "accion": evento["accion"],
         "texto": ACCIONES.get(evento["accion"], evento["accion"]),

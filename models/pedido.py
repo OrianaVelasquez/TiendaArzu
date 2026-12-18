@@ -2,7 +2,7 @@ import re
 import unicodedata
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 # Estados de un pedido (ver docs/pedidos.md para las transiciones permitidas)
 EstadoPedido = Literal[
@@ -213,3 +213,40 @@ class CambioEstado(BaseModel):
 
     estado: EstadoPedido
     motivo: str | None = Field(default=None, max_length=300)
+
+
+# ---------------------------------------------------------------------------
+# Panel (etapa B). Lo único que el panel puede cambiar de un pedido es el
+# estado y sus notas internas. Cualquier otro campo que llegue (precio,
+# items, total, datos de quien compra) se rechaza: extra="forbid".
+# ---------------------------------------------------------------------------
+class CambioEstadoPanel(BaseModel):
+    """Lo que recibe POST /admin/api/pedidos/{numero}/estado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    estado: EstadoPedido
+    # Estado que se veía en pantalla al tocar el botón (control de concurrencia)
+    desde: EstadoPedido
+    motivo: str | None = Field(default=None, max_length=300)
+
+    @field_validator("motivo")
+    @classmethod
+    def motivo_limpio(cls, valor: str | None) -> str | None:
+        return texto_limpio(valor)
+
+
+class NotaInterna(BaseModel):
+    """Lo que recibe POST /admin/api/pedidos/{numero}/notas. Solo la ve el panel."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    texto: str = Field(max_length=1000)
+
+    @field_validator("texto")
+    @classmethod
+    def texto_valido(cls, valor: str) -> str:
+        valor = texto_limpio(valor, lineas=True) or ""
+        if len(valor) < 2:
+            raise ValueError("Escribí la nota.")
+        return valor

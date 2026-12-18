@@ -34,8 +34,8 @@ pendiente_pago ──► pagado ──► preparando ──► despachado ──
 - Pedir el mismo estado que ya tiene el pedido no hace nada (no duplica historial ni stock).
 - Una transición que no está permitida responde **409**.
 
-El cambio de estado se hace con `PATCH /pedidos/{id o número}/estado` (requiere sesión de
-administrador) y un cuerpo `{"estado": "...", "motivo": "..."}`.
+El cambio de estado se hace desde el panel (ver «Panel de pedidos») o con
+`PATCH /pedidos/{id o número}/estado` (token de `/docs`) y un cuerpo `{"estado": "...", "motivo": "..."}`.
 
 ## Stock
 
@@ -88,6 +88,56 @@ el servidor: un pedido sin stock suficiente recibe 409 en lugar de crearse.
 abiertas con la versión anterior del carrito. Cuando los pagos de la etapa 4 estén funcionando,
 se marcará como obsoleto y se retirará cuando los registros del servidor muestren que ya nadie lo
 usa. Los pedidos que entren por acá llevan `origen: "carrito"` y no tienen `entrega`.
+
+## Panel de pedidos (etapa B)
+
+Pantallas en `/admin/pedidos` (listado) y `/admin/pedidos/ARZ-000123` (detalle). Solo las ve la
+cuenta con permiso `pedidos` (hoy, la dueña). Código: `servicios/panel_pedidos.py`,
+`panel/paginas.py`, `panel/api.py`.
+
+**Qué puede cambiar el panel de un pedido: solo el estado y las notas internas.** No existe
+ninguna ruta del panel que edite items, precios, totales, envío ni los datos de quien compra; los
+modelos `CambioEstadoPanel` y `NotaInterna` rechazan cualquier campo extra (`extra="forbid"`).
+
+| Ruta | Qué hace |
+|---|---|
+| `POST /admin/api/pedidos/{número}/estado` | `{estado, desde, motivo}`. Sesión, permiso, CSRF y mismo origen. |
+| `POST /admin/api/pedidos/{número}/notas` | `{texto}` (hasta 1000 caracteres). Mismas protecciones. |
+
+- **Transiciones:** las mismas de arriba, validadas en el servidor por `cambiar_estado`, que
+  también mueve el stock una sola vez. El panel no puede marcar `vencido` (eso lo hace el sistema).
+- **`desde`:** el estado que se veía en pantalla. Si el pedido ya está en otro estado (otra
+  pestaña, otro dispositivo, el vencimiento automático), responde **409** y no toca nada.
+- **Cancelar** exige un motivo, que queda en el historial.
+- **Historial:** cada cambio desde el panel agrega `usuario` a la entrada.
+- **Notas internas:** `notas_internas: [{id, texto, fecha, usuario}]`. Se agregan con `$push`;
+  no se editan ni se borran (máximo 200 por pedido). La nota de quien compra (`notas`) no se toca.
+- **Auditoría:** `pedido_estado` (número, desde, hasta) y `pedido_nota` (número). Nunca guarda
+  datos de quien compra ni el texto de la nota o del motivo.
+- **`tienda_id`:** los pedidos nuevos lo guardan. El panel muestra los de esta tienda y los
+  anteriores que no lo tienen.
+
+### Qué pide atención
+
+| Estado | Qué falta |
+|---|---|
+| `pendiente_pago` | Confirmar el pago. Si el envío es por Andreani: cotizarlo antes de cobrar. Si a la reserva le quedan menos de `RESERVA_AVISO_HORAS` (12 por defecto): aviso en rosa. |
+| `pagado` | Empezar a prepararlo. |
+| `preparando` | Despacharlo, o coordinar el retiro. |
+
+### Tablero del inicio
+
+- **Ventas del mes:** suma `total` de los pedidos que hoy están `pagado`, `preparando`,
+  `despachado` o `entregado` y cuyo pago se confirmó este mes (hora de Argentina). La fecha de pago
+  es la primera entrada `pagado` del historial; si no la tiene, la de creación. Un pedido pagado y
+  después cancelado no cuenta.
+- **Reservas por vencer:** `pendiente_pago` con reserva que vence dentro de `RESERVA_AVISO_HORAS`.
+- **Stock bajo:** productos con `STOCK_BAJO` unidades o menos (2 por defecto) y más de cero.
+- **Sin fotos:** productos cuya lista `fotos` está vacía o solo tiene textos en blanco.
+- Las unidades reservadas por pedidos sin pagar ya están descontadas del stock; el tablero las
+  informa junto al producto.
+
+Pruebas: `.venv/Scripts/python.exe pruebas/probar_panel_pedidos.py`.
 
 ## Migración de los pedidos anteriores
 

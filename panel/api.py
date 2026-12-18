@@ -5,10 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 import config
+from models.pedido import CambioEstadoPanel, NotaInterna
 from models.usuario import CambioPassword, Ingreso
 from panel.seguridad import (agente, borrar_cookie, destino_seguro, ip_cliente, origen_permitido,
                              poner_cookie, requiere_csrf, requiere_permiso, requiere_sesion)
-from servicios import acceso, auditoria
+from servicios import acceso, auditoria, panel_pedidos
+from servicios import pedidos as servicio_pedidos
 
 router = APIRouter(prefix="/admin/api", tags=["panel"])
 
@@ -118,6 +120,67 @@ async def mi_actividad(sesion: dict = Depends(requiere_sesion)):
 async def actividad(sesion: dict = Depends(requiere_permiso("auditoria"))):
     """Actividad de todas las cuentas de la tienda (solo la dueña)."""
     return await auditoria.recientes(limite=50)
+
+
+# ---------------------------------------------------------------------------
+# Pedidos (etapa B). El panel solo puede cambiar el estado y sumar notas
+# internas: no hay ninguna ruta que edite items, precios, totales ni los
+# datos de quien compra.
+# ---------------------------------------------------------------------------
+async def _pedido(referencia: str) -> dict:
+    pedido = await panel_pedidos.buscar(referencia)
+    if pedido is None:
+        raise HTTPException(status_code=404, detail="No encontramos ese pedido.")
+    return pedido
+
+
+@router.post("/pedidos/{referencia}/estado")
+async def cambiar_estado_pedido(referencia: str, datos: CambioEstadoPanel, request: Request,
+                                sesion: dict = Depends(requiere_permiso("pedidos"))):
+    pedido = await _pedido(referencia)
+    nombres = panel_pedidos.NOMBRES_ESTADO
+    if datos.estado == "vencido":
+        raise HTTPException(status_code=422, detail={
+            "campo": "estado", "mensaje": "Las reservas vencen solas: el panel no marca pedidos como vencidos."})
+    if pedido.get("estado") != datos.desde:
+        # Primero esto: si la pantalla está vieja, el mensaje útil es "recargá".
+        raise HTTPException(status_code=409, detail={
+            "codigo": "estado_cambio", "estado": pedido.get("estado"),
+            "mensaje": "Este pedido cambió mientras lo mirabas. Recargá la página para ver cómo está ahora."})
+    if datos.estado != datos.desde and datos.estado not in panel_pedidos.transiciones_panel(datos.desde):
+        raise HTTPException(status_code=409, detail={
+            "codigo": "transicion", "mensaje":
+            f"Un pedido «{nombres[datos.desde]}» no puede pasar a «{nombres[datos.estado]}»."})
+    if datos.estado == "cancelado" and len(datos.motivo or "") < 3:
+        raise HTTPException(status_code=422, detail={
+            "campo": "motivo", "mensaje": "Contá brevemente por qué se cancela: queda en el historial del pedido."})
+
+    usuario = sesion["usuario"]
+    # Valida la transición otra vez dentro de una transacción, mueve el stock
+    # una sola vez y deja el historial. `esperado` evita actuar sobre una
+    # pantalla vieja: si el pedido ya cambió, responde 409 sin tocar nada.
+    actualizado, hubo_cambio = await servicio_pedidos.cambiar_estado(
+        pedido["_id"], datos.estado, motivo=datos.motivo, origen="panel",
+        usuario=usuario["username"], esperado=datos.desde)
+    if hubo_cambio:
+        await auditoria.registrar("pedido_estado", usuario=usuario, ip=ip_cliente(request), agente=agente(request),
+                                  detalle={"numero": actualizado.get("numero") or str(actualizado["_id"]),
+                                           "desde": datos.desde, "hasta": datos.estado})
+    return {"ok": True, "cambio": hubo_cambio, "estado": actualizado["estado"],
+            "estado_nombre": nombres.get(actualizado["estado"]), "stock_estado": actualizado.get("stock_estado")}
+
+
+@router.post("/pedidos/{referencia}/notas", status_code=201)
+async def nota_interna(referencia: str, datos: NotaInterna, request: Request,
+                       sesion: dict = Depends(requiere_permiso("pedidos"))):
+    pedido = await _pedido(referencia)
+    usuario = sesion["usuario"]
+    nota = await panel_pedidos.agregar_nota(pedido["_id"], datos.texto, usuario["username"])
+    if nota is None:
+        raise HTTPException(status_code=409, detail="Este pedido llegó al máximo de notas internas.")
+    await auditoria.registrar("pedido_nota", usuario=usuario, ip=ip_cliente(request), agente=agente(request),
+                              detalle={"numero": pedido.get("numero") or str(pedido["_id"])})
+    return {"ok": True, "nota": {"texto": nota["texto"], "fecha": nota["fecha"], "usuario": nota["usuario"]}}
 
 
 @router.get("/{resto:path}", include_in_schema=False)

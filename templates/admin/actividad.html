@@ -3,7 +3,7 @@
 {% block contenido %}
 <header class="titular">
   <h1 class="titular__titulo">Actividad</h1>
-  <p class="titular__bajada">Los últimos 100 movimientos del panel: ingresos, intentos fallidos y cambios de cuenta. Las contraseñas nunca se registran.</p>
+  <p class="titular__bajada">Los últimos 100 movimientos del panel: ingresos, intentos fallidos, cambios de cuenta y cambios en los pedidos. Las contraseñas nunca se registran.</p>
 </header>
 
 <section class="bloque" aria-label="Movimientos">
@@ -16,7 +16,7 @@
       <tbody>
         {% for e in eventos %}
         <tr class="{% if e.accion in ('ingreso_fallido', 'ingreso_bloqueado', 'password_fallida') %}es-alerta{% endif %}">
-          <td>{{ e.texto }}{% if e.origen == "api" %} <span class="tabla__nota">(API)</span>{% endif %}</td>
+          <td>{{ e.texto }}{% if e.origen == "api" %} <span class="tabla__nota">(API)</span>{% endif %}{% if e.resumen %}<span class="tabla__nota tabla__nota--linea">{% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}</span>{% endif %}</td>
           <td>{{ e.usuario or "" }}</td>
           <td class="tabla__fecha">{{ e.fecha | fecha }}</td>
           <td class="tabla__desde">{{ e.ip or "" }}</td>

@@ -10,7 +10,7 @@ from fastapi.templating import Jinja2Templates
 import config
 
 from panel.seguridad import destino_seguro, sesion_opcional
-from servicios import acceso, auditoria
+from servicios import acceso, auditoria, panel_pedidos
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 plantillas = Jinja2Templates(directory="templates/admin")
@@ -32,12 +32,14 @@ def fecha(valor: datetime | None) -> str:
 
 
 plantillas.env.filters["fecha"] = fecha
+plantillas.env.filters["pesos"] = panel_pedidos.pesos
+plantillas.env.filters["fecha_corta"] = panel_pedidos.fecha_corta
+plantillas.env.filters["relativo"] = panel_pedidos.relativo
 
 # Navegación del panel. `etapa` = la sección todavía no está construida.
 NAVEGACION = [
     {"clave": "inicio", "nombre": "Inicio", "url": "/admin", "permiso": "panel"},
-    {"clave": "pedidos", "nombre": "Pedidos", "permiso": "pedidos", "etapa": "B",
-     "texto": "Vas a ver los pedidos, filtrarlos por estado, confirmar pagos y marcar envíos."},
+    {"clave": "pedidos", "nombre": "Pedidos", "url": "/admin/pedidos", "permiso": "pedidos"},
     {"clave": "productos", "nombre": "Productos", "permiso": "productos", "etapa": "D",
      "texto": "Vas a crear y editar productos: precio, stock, fotos, categoría y visibilidad.",
      "hijos": [
@@ -123,8 +125,10 @@ async def inicio(request: Request):
     actividad = await auditoria.recientes(usuario=usuario, limite=6)
     permisos = acceso.permisos_de(sesion["usuario"])
     pendientes = [s for s in SECCIONES.values() if s.get("etapa") and s["permiso"] in permisos]
-    return _pagina(request, sesion, "inicio.html", "inicio",
-                   anterior=anterior, actividad=actividad, pendientes=pendientes)
+    tablero = await panel_pedidos.tablero(con_pedidos="pedidos" in permisos,
+                                          con_productos="productos" in permisos)
+    return _pagina(request, sesion, "inicio.html", "inicio", anterior=anterior, actividad=actividad,
+                   pendientes=pendientes, tablero=tablero, aviso_horas=config.RESERVA_AVISO_HORAS)
 
 
 @router.get("/cuenta")
@@ -144,6 +148,38 @@ async def actividad(request: Request):
         raise HTTPException(status_code=403)
     eventos = await auditoria.recientes(limite=100)
     return _pagina(request, sesion, "actividad.html", "actividad", eventos=eventos)
+
+
+@router.get("/pedidos")
+async def pedidos(request: Request, estado: str | None = None, q: str | None = None,
+                  desde: str | None = None, hasta: str | None = None, pagina: str | None = None):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    if "pedidos" not in acceso.permisos_de(sesion["usuario"]):
+        raise HTTPException(status_code=403)
+    filtros = panel_pedidos.filtros_de(estado, q, desde, hasta)
+    numero_pagina = int(pagina) if pagina and pagina.isdigit() else 1
+    resultado = await panel_pedidos.listar(filtros, numero_pagina)
+    conteos = await panel_pedidos.conteos(filtros)
+    # Pestañas de estado: primero lo que pide atención, después el recorrido
+    pestanas = [("atencion", "Para atender"), ("todos", "Todos")] + [
+        (e, panel_pedidos.NOMBRES_ESTADO[e]) for e in (*panel_pedidos.CAMINO, "cancelado", "vencido")]
+    return _pagina(request, sesion, "pedidos.html", "pedidos", filtros=filtros, resultado=resultado,
+                   conteos=conteos, pestanas=pestanas, aviso_horas=config.RESERVA_AVISO_HORAS)
+
+
+@router.get("/pedidos/{referencia}")
+async def pedido(request: Request, referencia: str):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)        # antes de decir si el pedido existe
+    if "pedidos" not in acceso.permisos_de(sesion["usuario"]):
+        raise HTTPException(status_code=403)
+    encontrado = await panel_pedidos.buscar(referencia)
+    if encontrado is None:
+        raise HTTPException(status_code=404)
+    return _pagina(request, sesion, "pedido.html", "pedidos", p=panel_pedidos.detalle(encontrado))
 
 
 @router.get("/{clave}")

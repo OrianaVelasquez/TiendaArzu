@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_pedidos.html" import estado, falta %}
+{% block titulo %}Pedidos{% endblock %}
+{% block contenido %}
+{% set f = filtros %}
+{% set r = resultado %}
+{# Parámetros que se conservan al cambiar de pestaña o de página #}
+{% set base_q = ("&q=" ~ f.q | urlencode if f.q else "") ~ ("&desde=" ~ f.desde if f.desde else "") ~ ("&hasta=" ~ f.hasta if f.hasta else "") %}
+
+<header class="titular">
+  <h1 class="titular__titulo">Pedidos</h1>
+  <p class="titular__bajada">Los que necesitan algo de tu parte llevan la indicación en rosa o en verde, en la columna «Qué falta».</p>
+</header>
+
+<form class="buscador" method="get" action="/admin/pedidos" role="search" aria-label="Buscar y filtrar pedidos">
+  <input type="hidden" name="estado" value="{{ f.estado }}">
+  <div class="campo buscador__numero">
+    <label class="campo__etiqueta" for="q">Número de pedido</label>
+    <input class="campo__control" id="q" name="q" type="search" inputmode="text" autocomplete="off"
+           value="{{ f.q }}" placeholder="ARZ-000123 o 123" maxlength="30">
+  </div>
+  <div class="campo">
+    <label class="campo__etiqueta" for="desde">Desde</label>
+    <input class="campo__control" id="desde" name="desde" type="date" value="{{ f.desde or '' }}">
+  </div>
+  <div class="campo">
+    <label class="campo__etiqueta" for="hasta">Hasta</label>
+    <input class="campo__control" id="hasta" name="hasta" type="date" value="{{ f.hasta or '' }}">
+  </div>
+  <div class="buscador__botones">
+    <button class="boton boton--accion" type="submit">Buscar</button>
+    {% if f.q or f.desde or f.hasta or f.estado != "todos" %}
+    <a class="boton boton--borde" href="/admin/pedidos">Limpiar</a>
+    {% endif %}
+  </div>
+</form>
+
+{% for aviso in f.avisos %}<p class="formulario__error buscador__aviso" role="alert">{{ aviso }}</p>{% endfor %}
+
+<nav class="pestanas" aria-label="Filtrar por estado">
+  <ul class="pestanas__lista" role="list">
+    {% for clave, nombre in pestanas %}
+    {% set n = conteos[clave] or 0 %}
+    <li>
+      <a class="pestana pestana--{{ clave }} {% if f.estado == clave %}es-actual{% endif %} {% if not n %}esta-vacia{% endif %}"
+         href="/admin/pedidos?estado={{ clave }}{{ base_q }}" {% if f.estado == clave %}aria-current="page"{% endif %}>
+        {{ nombre }} <span class="pestana__n">{{ n }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</nav>
+
+{% if r.filas %}
+<p class="resultado">
+  {{ r.total }} {{ "pedido" if r.total == 1 else "pedidos" }}{% if f.desde or f.hasta %},
+  {% if f.desde and f.hasta %}del {{ f.desde.strftime("%d/%m/%Y") }} al {{ f.hasta.strftime("%d/%m/%Y") }}{% elif f.desde %}desde el {{ f.desde.strftime("%d/%m/%Y") }}{% else %}hasta el {{ f.hasta.strftime("%d/%m/%Y") }}{% endif %}{% endif %}.
+  Los más nuevos primero.
+</p>
+<div class="tabla-envoltura">
+  <table class="tabla tabla--pedidos">
+    <thead>
+      <tr>
+        <th scope="col">Pedido</th>
+        <th scope="col">Cliente</th>
+        <th scope="col" class="tabla__num">Total</th>
+        <th scope="col">Estado</th>
+        <th scope="col">Qué falta</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in r.filas %}
+      <tr class="{% if p.atencion %}pide-atencion{% endif %}">
+        <td class="tabla__pedido">
+          <a class="tabla__enlace" href="/admin/pedidos/{{ p.ref }}">{{ p.numero }}</a>
+          <span class="tabla__fecha">{{ p.creado | fecha_corta }}</span>
+        </td>
+        <td class="tabla__cliente">
+          {{ p.cliente }}
+          <span class="tabla__nota">{{ p.unidades }} {{ "unidad" if p.unidades == 1 else "unidades" }}{% if p.entrega %}, {{ p.entrega }}{% endif %}</span>
+        </td>
+        <td class="tabla__num">{{ p.total | pesos }}</td>
+        <td class="tabla__estado">{{ estado(p.estado, p.estado_nombre) }}</td>
+        <td class="tabla__falta">{{ falta(p.atencion) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if r.paginas > 1 %}
+<nav class="paginas" aria-label="Páginas">
+  {% if r.pagina > 1 %}
+  <a class="boton boton--borde boton--chico" href="/admin/pedidos?estado={{ f.estado }}{{ base_q }}&pagina={{ r.pagina - 1 }}" rel="prev">Más nuevos</a>
+  {% endif %}
+  <span class="paginas__texto">Página {{ r.pagina }} de {{ r.paginas }}</span>
+  {% if r.pagina < r.paginas %}
+  <a class="boton boton--borde boton--chico" href="/admin/pedidos?estado={{ f.estado }}{{ base_q }}&pagina={{ r.pagina + 1 }}" rel="next">Más viejos</a>
+  {% endif %}
+</nav>
+{% endif %}
+
+{% else %}
+<div class="vacio-grande">
+  {% if f.numero %}
+  <p class="vacio-grande__titulo">No hay ningún pedido {{ f.numero }}{% if f.estado != "todos" or f.desde or f.hasta %} con estos filtros{% endif %}.</p>
+  <p class="vacio">Revisá el número en el mensaje que te mandaron.{% if f.estado != "todos" or f.desde or f.hasta %} También podés <a href="/admin/pedidos?q={{ f.q | urlencode }}">buscarlo sin filtros</a>.{% endif %}</p>
+  {% elif f.estado == "atencion" %}
+  <p class="vacio-grande__titulo">No hay nada para atender.</p>
+  <p class="vacio">Ningún pedido espera el pago, la preparación o el envío.</p>
+  {% elif f.estado != "todos" or f.desde or f.hasta or f.q %}
+  <p class="vacio-grande__titulo">No hay pedidos con estos filtros.</p>
+  <p class="vacio"><a href="/admin/pedidos">Ver todos los pedidos</a></p>
+  {% else %}
+  <p class="vacio-grande__titulo">Todavía no entró ningún pedido.</p>
+  <p class="vacio">Cuando alguien compre en la tienda, el pedido va a aparecer acá.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

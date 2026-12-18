@@ -1,29 +1,152 @@
 {% extends "base.html" %}
+{% from "_pedidos.html" import lista %}
 {% block titulo %}Inicio{% endblock %}
 {% block contenido %}
+{% set t = tablero %}
+{% set c = t.conteos if t.conteos is defined else {} %}
+
 <header class="titular">
   <h1 class="titular__titulo">Hola, {{ usuario }}</h1>
-  {% if anterior %}
-  <p class="titular__bajada">Tu ingreso anterior fue el {{ anterior.fecha | fecha }}{% if anterior.ip %}, desde la dirección {{ anterior.ip }}{% endif %}.
-    Si no fuiste vos, <a href="/admin/cuenta#password">cambiá la contraseña</a>.</p>
-  {% else %}
-  <p class="titular__bajada">Es tu primer ingreso al panel.</p>
+  {% if t.conteos is defined %}
+  {% set partes = [] %}
+  {% if c.pendiente_pago %}{% set _ = partes.append(c.pendiente_pago ~ (" pago por confirmar" if c.pendiente_pago == 1 else " pagos por confirmar")) %}{% endif %}
+  {% if c.pagado %}{% set _ = partes.append(c.pagado ~ (" pedido pagado para preparar" if c.pagado == 1 else " pedidos pagados para preparar")) %}{% endif %}
+  {% if c.preparando %}{% set _ = partes.append(c.preparando ~ (" en preparación")) %}{% endif %}
+  <p class="titular__bajada">
+    {% if partes %}Hoy tenés {{ partes[:-1] | join(", ") }}{% if partes | length > 1 %} y {% endif %}{{ partes[-1] }}.
+    {% else %}No hay pedidos esperando nada de tu parte.{% endif %}
+  </p>
   {% endif %}
+  <p class="titular__nota">
+    {% if anterior %}Tu ingreso anterior fue el {{ anterior.fecha | fecha }}{% if anterior.ip %}, desde {{ anterior.ip }}{% endif %}.
+    Si no fuiste vos, <a href="/admin/cuenta#password">cambiá la contraseña</a>.
+    {% else %}Es tu primer ingreso al panel.{% endif %}
+  </p>
 </header>
 
-<section class="bloque" aria-labelledby="titulo-ya">
-  <h2 class="bloque__titulo" id="titulo-ya">Lo que ya podés hacer</h2>
-  <ul class="accesos" role="list">
-    <li><a class="acceso" href="/admin/cuenta#password"><span class="acceso__nombre">Cambiar tu contraseña</span>
-      <span class="acceso__texto">Al cambiarla se cierran las sesiones abiertas en otros dispositivos.</span></a></li>
-    <li><a class="acceso" href="/admin/cuenta#sesiones"><span class="acceso__nombre">Revisar dónde tenés sesión abierta</span>
-      <span class="acceso__texto">Cerrá las que no reconozcas.</span></a></li>
-    {% if rol == "duena" %}
-    <li><a class="acceso" href="/admin/actividad"><span class="acceso__nombre">Ver la actividad del panel</span>
-      <span class="acceso__texto">Ingresos, intentos fallidos y cambios de contraseña.</span></a></li>
+{% if t.conteos is defined %}
+{# ------------------------------------------------------------ Para atender #}
+<section class="bloque" aria-labelledby="titulo-atender">
+  <div class="bloque__cabeza">
+    <h2 class="bloque__titulo" id="titulo-atender">Para atender</h2>
+    {% if c.atencion %}<a class="bloque__enlace" href="/admin/pedidos?estado=atencion">Ver los {{ c.atencion }} pedidos</a>{% endif %}
+  </div>
+  {% set vencen = t.por_vencer %}
+  {% if c.atencion or vencen.cantidad %}
+  <ul class="tareas" role="list">
+    {% for p in vencen.pedidos %}
+    <li class="tarea tarea--urgente">
+      <a class="tarea__enlace" href="/admin/pedidos/{{ p.ref }}">
+        <span class="tarea__que">La reserva de {{ p.numero }} {{ "venció" if p.vence_en.startswith("hace") else "vence" }} {{ p.vence_en }}</span>
+        <span class="tarea__texto">{{ p.cliente }}, {{ p.total | pesos }}. Si no se confirma el pago, las unidades vuelven al stock solas.</span>
+      </a>
+    </li>
+    {% endfor %}
+    {% if vencen.cantidad > vencen.pedidos | length %}
+    <li class="tarea tarea--urgente"><a class="tarea__enlace" href="/admin/pedidos?estado=pendiente_pago">
+      <span class="tarea__que">Y {{ vencen.cantidad - vencen.pedidos | length }} reservas más por vencer</span></a></li>
+    {% endif %}
+    {% if c.pendiente_pago %}
+    <li class="tarea"><a class="tarea__enlace" href="/admin/pedidos?estado=pendiente_pago">
+      <span class="tarea__que">{{ c.pendiente_pago }} {{ "pedido espera" if c.pendiente_pago == 1 else "pedidos esperan" }} que confirmes el pago</span>
+      <span class="tarea__texto">El stock queda reservado hasta que lo confirmes o venza la reserva.
+        {% if t.a_cotizar %}{{ t.a_cotizar }} {{ "tiene" if t.a_cotizar == 1 else "tienen" }} el envío a cotizar: avisá el costo antes de cobrar.{% endif %}</span>
+    </a></li>
+    {% endif %}
+    {% if c.pagado %}
+    <li class="tarea"><a class="tarea__enlace" href="/admin/pedidos?estado=pagado">
+      <span class="tarea__que">{{ c.pagado }} {{ "pedido pagado" if c.pagado == 1 else "pedidos pagados" }} para empezar a preparar</span></a></li>
+    {% endif %}
+    {% if c.preparando %}
+    <li class="tarea"><a class="tarea__enlace" href="/admin/pedidos?estado=preparando">
+      <span class="tarea__que">{{ c.preparando }} en preparación, para despachar o entregar</span></a></li>
     {% endif %}
   </ul>
+  {% else %}
+  <p class="vacio vacio--tranquilo">Todo al día. Cuando entre un pedido nuevo, va a aparecer acá.</p>
+  {% endif %}
 </section>
+
+{# ------------------------------------------------------- Pedidos por estado #}
+<section class="bloque" aria-labelledby="titulo-estados">
+  <h2 class="bloque__titulo" id="titulo-estados">Pedidos por estado</h2>
+  <ol class="recorrido" role="list">
+    {% for paso in t.camino %}
+    <li class="recorrido__paso {% if paso.n %}tiene{% endif %} recorrido__paso--{{ paso.estado }}">
+      <a class="recorrido__enlace" href="/admin/pedidos?estado={{ paso.estado }}">
+        <span class="recorrido__cuenta" aria-hidden="true"></span>
+        <span class="recorrido__n">{{ paso.n }}</span>
+        <span class="recorrido__nombre">{{ paso.nombre }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ol>
+  <p class="bloque__pie">
+    Además, {{ t.cerrados.cancelado }} {{ "cancelado" if t.cerrados.cancelado == 1 else "cancelados" }}
+    y {{ t.cerrados.vencido }} {{ "vencido" if t.cerrados.vencido == 1 else "vencidos" }} sin pago.
+    <a href="/admin/pedidos">Ver todos los pedidos</a>
+  </p>
+</section>
+
+<div class="dos-columnas">
+  {# --------------------------------------------------------- Ventas del mes #}
+  <section class="bloque" aria-labelledby="titulo-ventas">
+    <h2 class="bloque__titulo" id="titulo-ventas">Ventas de {{ t.ventas.mes }}</h2>
+    <p class="cifra">{{ t.ventas.total | pesos }}</p>
+    <p class="cifra__pie">
+      {% if t.ventas.pedidos %}{{ t.ventas.pedidos }} {{ "pedido pagado" if t.ventas.pedidos == 1 else "pedidos pagados" }}{% if t.ventas.envios %}, con {{ t.ventas.envios | pesos }} de envíos{% endif %}.
+      {% else %}Todavía no confirmaste pagos este mes.{% endif %}
+    </p>
+    <p class="bloque__ayuda">Suma los pedidos cuyo pago confirmaste en {{ t.ventas.mes }}, también los que ya despachaste o entregaste.
+      No cuenta los que esperan el pago, ni los cancelados o vencidos.</p>
+  </section>
+
+  {# ------------------------------------------------------- Últimos pedidos #}
+  <section class="bloque" aria-labelledby="titulo-ultimos">
+    <h2 class="bloque__titulo" id="titulo-ultimos">Últimos pedidos</h2>
+    {% if t.ultimos %}{{ lista(t.ultimos) }}
+    {% else %}<p class="vacio">Todavía no entró ningún pedido.</p>{% endif %}
+  </section>
+</div>
+{% endif %}
+
+{% if t.stock is defined %}
+{# ------------------------------------------------------------------- Stock #}
+{% set s = t.stock %}
+<section class="bloque" aria-labelledby="titulo-stock">
+  <h2 class="bloque__titulo" id="titulo-stock">Productos</h2>
+  <p class="bloque__bajada">{{ s.total }} {{ "producto" if s.total == 1 else "productos" }} en la tienda.
+    Las unidades reservadas por pedidos sin pagar ya están descontadas: si el pedido vence o se cancela, vuelven.</p>
+  <div class="stock">
+    {% for clave, titulo, vacio in [
+      ("sin_stock", "Sin stock", "Todos los productos tienen stock."),
+      ("bajo", "Stock bajo (" ~ s.umbral ~ " o menos)", "Ningún producto está por agotarse."),
+      ("sin_fotos", "Sin fotos", "Todos los productos tienen al menos una foto."),
+    ] %}
+    {% set lista_stock = s[clave] %}
+    <div class="stock__grupo stock__grupo--{{ clave }}">
+      <h3 class="stock__titulo">{{ titulo }} <span class="stock__n {% if lista_stock %}stock__n--hay{% endif %}">{{ lista_stock | length }}</span></h3>
+      {% if lista_stock %}
+      <ul class="stock__lista" role="list">
+        {% for prod in lista_stock[:8] %}
+        <li class="stock__producto">
+          <span class="stock__nombre">{{ prod.nombre }}</span>
+          {% if clave != "sin_fotos" %}
+          <span class="stock__dato">{{ prod.stock }} {{ "unidad" if prod.stock == 1 else "unidades" }}{% if prod.reservadas %}, {{ prod.reservadas }} reservada{{ "s" if prod.reservadas != 1 }}{% endif %}</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+        {% if lista_stock | length > 8 %}<li class="stock__mas">y {{ lista_stock | length - 8 }} más</li>{% endif %}
+      </ul>
+      {% else %}
+      <p class="vacio">{{ vacio }}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="bloque__pie">El stock y las fotos se editan en Productos, que llega en la etapa D.</p>
+</section>
+{% endif %}
 
 {% if pendientes %}
 <section class="bloque" aria-labelledby="titulo-viene">
@@ -34,8 +157,8 @@
     <li class="etapa">
       <span class="etapa__letra" aria-label="Etapa {{ etapa }}">{{ etapa }}</span>
       <ul class="etapa__secciones" role="list">
-        {% for s in secciones %}
-        <li><span class="etapa__nombre">{{ s.nombre }}</span> <span class="etapa__texto">{{ s.texto }}</span></li>
+        {% for sec in secciones %}
+        <li><span class="etapa__nombre">{{ sec.nombre }}</span> <span class="etapa__texto">{{ sec.texto }}</span></li>
         {% endfor %}
       </ul>
     </li>
@@ -50,7 +173,7 @@
   <ul class="registro" role="list">
     {% for e in actividad %}
     <li class="registro__fila {% if e.accion in ('ingreso_fallido', 'ingreso_bloqueado', 'password_fallida') %}es-alerta{% endif %}">
-      <span class="registro__que">{{ e.texto }}</span>
+      <span class="registro__que">{{ e.texto }}{% if e.resumen %}: {% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}{% endif %}</span>
       <span class="registro__cuando">{{ e.fecha | fecha }}</span>
     </li>
     {% endfor %}

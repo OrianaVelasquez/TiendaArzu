@@ -94,6 +94,13 @@ export function el(etiqueta, atributos = {}, ...hijos) {
   return nodo;
 }
 
+/* ---------- Aviso que sobrevive a una recarga (por ejemplo, tras cambiar un estado) ---------- */
+const avisoGuardado = sessionStorage.getItem("aviso-panel");
+if (avisoGuardado) {
+  sessionStorage.removeItem("aviso-panel");
+  avisar(avisoGuardado);
+}
+
 /* ---------- Mostrar u ocultar contraseñas ---------- */
 document.querySelectorAll("[data-mostrar]").forEach((boton) => {
   const campo = document.getElementById(boton.dataset.mostrar);
