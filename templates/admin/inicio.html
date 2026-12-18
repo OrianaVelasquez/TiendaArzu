@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block titulo %}Inicio{% endblock %}
+{% block contenido %}
+<header class="titular">
+  <h1 class="titular__titulo">Hola, {{ usuario }}</h1>
+  {% if anterior %}
+  <p class="titular__bajada">Tu ingreso anterior fue el {{ anterior.fecha | fecha }}{% if anterior.ip %}, desde la dirección {{ anterior.ip }}{% endif %}.
+    Si no fuiste vos, <a href="/admin/cuenta#password">cambiá la contraseña</a>.</p>
+  {% else %}
+  <p class="titular__bajada">Es tu primer ingreso al panel.</p>
+  {% endif %}
+</header>
+
+<section class="bloque" aria-labelledby="titulo-ya">
+  <h2 class="bloque__titulo" id="titulo-ya">Lo que ya podés hacer</h2>
+  <ul class="accesos" role="list">
+    <li><a class="acceso" href="/admin/cuenta#password"><span class="acceso__nombre">Cambiar tu contraseña</span>
+      <span class="acceso__texto">Al cambiarla se cierran las sesiones abiertas en otros dispositivos.</span></a></li>
+    <li><a class="acceso" href="/admin/cuenta#sesiones"><span class="acceso__nombre">Revisar dónde tenés sesión abierta</span>
+      <span class="acceso__texto">Cerrá las que no reconozcas.</span></a></li>
+    {% if rol == "duena" %}
+    <li><a class="acceso" href="/admin/actividad"><span class="acceso__nombre">Ver la actividad del panel</span>
+      <span class="acceso__texto">Ingresos, intentos fallidos y cambios de contraseña.</span></a></li>
+    {% endif %}
+  </ul>
+</section>
+
+{% if pendientes %}
+<section class="bloque" aria-labelledby="titulo-viene">
+  <h2 class="bloque__titulo" id="titulo-viene">Lo que viene</h2>
+  <p class="bloque__bajada">Las secciones se van sumando por etapas. Cada una aparece en el menú cuando está lista.</p>
+  <ol class="etapas" role="list">
+    {% for etapa, secciones in pendientes | groupby("etapa") %}
+    <li class="etapa">
+      <span class="etapa__letra" aria-label="Etapa {{ etapa }}">{{ etapa }}</span>
+      <ul class="etapa__secciones" role="list">
+        {% for s in secciones %}
+        <li><span class="etapa__nombre">{{ s.nombre }}</span> <span class="etapa__texto">{{ s.texto }}</span></li>
+        {% endfor %}
+      </ul>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+<section class="bloque" aria-labelledby="titulo-actividad">
+  <h2 class="bloque__titulo" id="titulo-actividad">Tu actividad reciente</h2>
+  {% if actividad %}
+  <ul class="registro" role="list">
+    {% for e in actividad %}
+    <li class="registro__fila {% if e.accion in ('ingreso_fallido', 'ingreso_bloqueado', 'password_fallida') %}es-alerta{% endif %}">
+      <span class="registro__que">{{ e.texto }}</span>
+      <span class="registro__cuando">{{ e.fecha | fecha }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="vacio">Todavía no hay actividad registrada.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,78 @@
+{% macro cuenta_nav(item, activa, hijos=[]) -%}
+{% set actual = item.clave == activa %}
+{% set rama = actual or (hijos | selectattr("clave", "equalto", activa) | list) %}
+<li class="hilo__cuenta {% if actual %}es-actual{% endif %} {% if rama %}en-rama{% endif %} {% if item.etapa %}es-pendiente{% endif %}">
+  <a class="hilo__enlace" href="{{ item.url or '/admin/' ~ item.clave }}" {% if actual %}aria-current="page"{% endif %}>
+    <span class="hilo__nombre">{{ item.nombre }}</span>
+    {% if item.etapa %}<span class="hilo__etapa">etapa {{ item.etapa }}</span>{% endif %}
+  </a>
+  {% if hijos %}
+  <ol class="hilo__sub" role="list">
+    {% for h in hijos %}{{ cuenta_nav(h, activa) }}{% endfor %}
+  </ol>
+  {% endif %}
+</li>
+{%- endmacro %}
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  {% include "_cabeza.html" %}
+  <meta name="csrf" content="{{ csrf }}">
+  <title>{% block titulo %}Panel{% endblock %} | Panel de Arzú</title>
+  <script type="module" src="/static/admin/panel.js"></script>
+  {% block scripts %}{% endblock %}
+</head>
+<body class="panel">
+  <a class="saltar" href="#contenido">Saltar al contenido</a>
+
+  <header class="barra">
+    <a class="firma" href="/admin" aria-label="Inicio del panel">Arzú<span class="firma__punto" aria-hidden="true"></span></a>
+    <button class="barra__menu" type="button" aria-expanded="false" aria-controls="lateral" data-abre-menu>
+      <span class="barra__menu-lineas" aria-hidden="true"></span>Menú
+    </button>
+  </header>
+
+  <div class="marco">
+    <aside class="lateral" id="lateral" data-lateral aria-label="Navegación del panel">
+      <div class="lateral__cabeza">
+        <a class="firma firma--grande" href="/admin" aria-label="Inicio del panel">Arzú<span class="firma__punto" aria-hidden="true"></span></a>
+        <p class="lateral__nota nota-mano">panel de la tienda</p>
+        <button class="lateral__cerrar" type="button" data-cierra-menu aria-label="Cerrar el menú">Cerrar</button>
+      </div>
+
+      <nav class="hilo">
+        <ol class="hilo__lista" role="list">
+          {% for item in navegacion %}
+          {% if item.grupo %}
+          <li class="hilo__grupo">
+            <span class="hilo__grupo-nombre">{{ item.nombre }}</span>
+            <ol class="hilo__sub" role="list">
+              {% for h in item.hijos %}{{ cuenta_nav(h, activa) }}{% endfor %}
+            </ol>
+          </li>
+          {% else %}
+          {{ cuenta_nav(item, activa, item.hijos) }}
+          {% endif %}
+          {% endfor %}
+        </ol>
+      </nav>
+
+      <div class="lateral__pie">
+        <a class="lateral__enlace" href="/" target="_blank" rel="noopener">Ver la tienda <span class="sr">(se abre en otra pestaña)</span></a>
+        <a class="lateral__enlace {% if activa == 'cuenta' %}es-actual{% endif %}" href="/admin/cuenta"
+           {% if activa == 'cuenta' %}aria-current="page"{% endif %}>
+          Mi cuenta <span class="lateral__usuario">{{ usuario }}</span>
+        </a>
+        <button class="lateral__salir" type="button" data-salir>Cerrar sesión</button>
+      </div>
+    </aside>
+    <div class="velo" data-velo hidden></div>
+
+    <main class="hoja" id="contenido" tabindex="-1">
+      {% block contenido %}{% endblock %}
+    </main>
+  </div>
+
+  <div class="aviso" role="status" aria-live="polite" data-aviso></div>
+</body>
+</html>

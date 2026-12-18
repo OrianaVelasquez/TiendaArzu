@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block titulo %}Mi cuenta{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/cuenta.js"></script>{% endblock %}
+{% block contenido %}
+<header class="titular">
+  <h1 class="titular__titulo">Mi cuenta</h1>
+  <p class="titular__bajada">Ingresás como <strong>{{ usuario }}</strong>{% if rol == "duena" %}, con acceso a todo el panel{% endif %}.</p>
+</header>
+
+<section class="bloque" id="password" aria-labelledby="titulo-password">
+  <h2 class="bloque__titulo" id="titulo-password">Contraseña</h2>
+  <p class="bloque__bajada">Usá al menos 12 caracteres, con mayúsculas, minúsculas y un número. Una frase de varias palabras es fácil de recordar y difícil de adivinar.</p>
+  <form class="formulario formulario--angosto" data-password novalidate>
+    {# Para que el gestor de contraseñas del navegador sepa qué cuenta actualizar #}
+    <input class="sr" type="text" name="username" autocomplete="username" value="{{ usuario }}" tabindex="-1" aria-hidden="true" readonly>
+    <div class="campo">
+      <label class="campo__etiqueta" for="actual">Contraseña actual</label>
+      <div class="campo__con-boton">
+        <input class="campo__control" id="actual" name="actual" type="password" autocomplete="current-password" maxlength="200" required>
+        <button class="campo__mostrar" type="button" data-mostrar="actual" aria-pressed="false">Mostrar</button>
+      </div>
+      <p class="campo__error" data-error-de="actual"></p>
+    </div>
+    <div class="campo">
+      <label class="campo__etiqueta" for="nueva">Contraseña nueva</label>
+      <div class="campo__con-boton">
+        <input class="campo__control" id="nueva" name="nueva" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="nueva-ayuda">
+        <button class="campo__mostrar" type="button" data-mostrar="nueva" aria-pressed="false">Mostrar</button>
+      </div>
+      <ul class="reglas" id="nueva-ayuda" role="list" data-reglas>
+        <li data-regla="largo">12 caracteres o más</li>
+        <li data-regla="mezcla">Mayúsculas y minúsculas</li>
+        <li data-regla="numero">Al menos un número</li>
+      </ul>
+      <p class="campo__error" data-error-de="nueva"></p>
+    </div>
+    <div class="campo">
+      <label class="campo__etiqueta" for="repetir">Repetí la contraseña nueva</label>
+      <input class="campo__control" id="repetir" name="repetir" type="password" autocomplete="new-password" maxlength="200" required>
+      <p class="campo__error" data-error-de="repetir"></p>
+    </div>
+    <p class="formulario__error" role="alert" data-error></p>
+    <button class="boton boton--accion" type="submit">Cambiar contraseña</button>
+  </form>
+</section>
+
+<section class="bloque" id="sesiones" aria-labelledby="titulo-sesiones">
+  <div class="bloque__cabeza">
+    <h2 class="bloque__titulo" id="titulo-sesiones">Sesiones abiertas</h2>
+    <button class="boton boton--borde" type="button" data-cerrar-otras hidden>Cerrar las demás sesiones</button>
+  </div>
+  <p class="bloque__bajada">Cada navegador donde ingresaste. Una sesión se cierra sola tras {% if inactividad % 60 == 0 %}{{ inactividad // 60 }} {{ 'hora' if inactividad == 60 else 'horas' }}{% else %}{{ inactividad }} minutos{% endif %} sin uso.</p>
+  <ul class="sesiones" role="list" data-sesiones aria-busy="true">
+    <li class="vacio">Cargando…</li>
+  </ul>
+</section>
+
+<section class="bloque" aria-labelledby="titulo-mi-actividad">
+  <h2 class="bloque__titulo" id="titulo-mi-actividad">Tu actividad</h2>
+  <ul class="registro" role="list" data-actividad aria-busy="true">
+    <li class="vacio">Cargando…</li>
+  </ul>
+</section>
+{% endblock %}

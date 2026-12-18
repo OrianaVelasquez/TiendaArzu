@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import config  # noqa: E402
 from database import db  # noqa: E402
 from security import hashear, verificar  # noqa: E402
 
@@ -57,7 +58,7 @@ async def cambiar_password() -> None:
         {"_id": usuario["_id"]},
         {"$set": {"password": hashear(nueva), "password_cambiada": datetime.now(timezone.utc)}},
     )
-    print("Listo: contraseña actualizada. Las sesiones abiertas vencen solas en menos de 60 minutos.")
+    print("Listo: contraseña actualizada. Las sesiones del panel se cerraron; los tokens de /docs vencen solos en menos de 60 minutos.")
 
 
 async def crear() -> None:
@@ -73,6 +74,9 @@ async def crear() -> None:
         "username": username,
         "password": hashear(nueva),
         "password_cambiada": datetime.now(timezone.utc),
+        "rol": "duena",
+        "activo": True,
+        "tienda_id": config.TIENDA_ID,
     })
     print("Listo: usuario creado.")
 

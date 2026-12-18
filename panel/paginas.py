@@ -1,0 +1,159 @@
+"""Páginas del panel (/admin). Sin sesión, todas llevan al ingreso."""
+
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+import config
+
+from panel.seguridad import destino_seguro, sesion_opcional
+from servicios import acceso, auditoria
+
+router = APIRouter(prefix="/admin", include_in_schema=False)
+plantillas = Jinja2Templates(directory="templates/admin")
+
+# Hora de Argentina (UTC-3, sin horario de verano).
+ARGENTINA = timezone(timedelta(hours=-3))
+MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+         "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+
+
+def fecha(valor: datetime | None) -> str:
+    """17 de diciembre de 2026 a las 21:45"""
+    if not valor:
+        return ""
+    if valor.tzinfo is None:
+        valor = valor.replace(tzinfo=timezone.utc)
+    local = valor.astimezone(ARGENTINA)
+    return f"{local.day} de {MESES[local.month - 1]} de {local.year} a las {local:%H:%M}"
+
+
+plantillas.env.filters["fecha"] = fecha
+
+# Navegación del panel. `etapa` = la sección todavía no está construida.
+NAVEGACION = [
+    {"clave": "inicio", "nombre": "Inicio", "url": "/admin", "permiso": "panel"},
+    {"clave": "pedidos", "nombre": "Pedidos", "permiso": "pedidos", "etapa": "B",
+     "texto": "Vas a ver los pedidos, filtrarlos por estado, confirmar pagos y marcar envíos."},
+    {"clave": "productos", "nombre": "Productos", "permiso": "productos", "etapa": "D",
+     "texto": "Vas a crear y editar productos: precio, stock, fotos, categoría y visibilidad.",
+     "hijos": [
+         {"clave": "categorias", "nombre": "Categorías", "permiso": "productos", "etapa": "D",
+          "texto": "Vas a ordenar las categorías, cambiar su foto y su bajada, y ocultarlas sin borrarlas."},
+         {"clave": "colores", "nombre": "Colores", "permiso": "productos", "etapa": "D2",
+          "texto": "Vas a administrar la biblioteca de colores y el stock de cada variante."},
+     ]},
+    {"clave": "contenido", "nombre": "Contenido", "grupo": True, "hijos": [
+        {"clave": "portada", "nombre": "Portada", "permiso": "contenido", "etapa": "F",
+         "texto": "Vas a editar la portada en borrador, verla antes de publicarla y elegir los destacados."},
+        {"clave": "nosotros", "nombre": "Nosotros", "permiso": "contenido", "etapa": "F",
+         "texto": "Vas a editar los textos y las fotos de la página Nosotros."},
+        {"clave": "contacto", "nombre": "Contacto", "permiso": "contenido", "etapa": "F",
+         "texto": "Vas a editar Contacto y los datos de envíos, pagos y beneficios."},
+        {"clave": "testimonios", "nombre": "Testimonios", "permiso": "contenido", "etapa": "G",
+         "texto": "Vas a cargar reseñas reales de clientas, con su permiso, y elegir cuáles se muestran."},
+    ]},
+    {"clave": "imagenes", "nombre": "Imágenes", "permiso": "imagenes", "etapa": "C",
+     "texto": "Vas a subir fotos desde la computadora o el celular, reemplazarlas y ver dónde se usa cada una."},
+    {"clave": "marca", "nombre": "Marca", "permiso": "marca", "etapa": "E",
+     "texto": "Vas a cambiar el nombre, el lema, el logo, el color de acento, las redes y los datos de contacto."},
+    {"clave": "actividad", "nombre": "Actividad", "url": "/admin/actividad", "permiso": "auditoria"},
+]
+
+
+def _secciones():
+    for item in NAVEGACION:
+        if not item.get("grupo"):
+            yield item
+        yield from item.get("hijos", [])
+
+
+SECCIONES = {s["clave"]: s for s in _secciones()}
+
+
+def _navegacion(permisos: set[str]) -> list[dict]:
+    visible = []
+    for item in NAVEGACION:
+        hijos = [h for h in item.get("hijos", []) if h["permiso"] in permisos]
+        if item.get("grupo"):
+            if hijos:
+                visible.append({**item, "hijos": hijos})
+        elif item["permiso"] in permisos:
+            visible.append({**item, "hijos": hijos})
+    return visible
+
+
+def _al_ingreso(request: Request) -> RedirectResponse:
+    destino = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    return RedirectResponse(f"/admin/ingresar?siguiente={quote(destino_seguro(destino), safe='/')}", status_code=303)
+
+
+def _pagina(request: Request, sesion: dict, nombre: str, activa: str, **contexto):
+    usuario = sesion["usuario"]
+    permisos = acceso.permisos_de(usuario)
+    return plantillas.TemplateResponse(request=request, name=nombre, context={
+        "usuario": usuario["username"],
+        "rol": acceso.rol_de(usuario),
+        "csrf": sesion["csrf"],
+        "navegacion": _navegacion(permisos),
+        "activa": activa,
+        **contexto,
+    })
+
+
+@router.get("/ingresar")
+async def ingresar(request: Request, siguiente: str | None = None):
+    if await sesion_opcional(request):
+        return RedirectResponse(destino_seguro(siguiente), status_code=303)
+    return plantillas.TemplateResponse(request=request, name="ingresar.html",
+                                       context={"siguiente": destino_seguro(siguiente)})
+
+
+@router.get("")
+async def inicio(request: Request):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    usuario = sesion["usuario"]["username"]
+    ingresos = await auditoria.recientes(usuario=usuario, acciones=["ingreso"], limite=2)
+    anterior = ingresos[1] if len(ingresos) > 1 else None
+    actividad = await auditoria.recientes(usuario=usuario, limite=6)
+    permisos = acceso.permisos_de(sesion["usuario"])
+    pendientes = [s for s in SECCIONES.values() if s.get("etapa") and s["permiso"] in permisos]
+    return _pagina(request, sesion, "inicio.html", "inicio",
+                   anterior=anterior, actividad=actividad, pendientes=pendientes)
+
+
+@router.get("/cuenta")
+async def cuenta(request: Request):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    return _pagina(request, sesion, "cuenta.html", "cuenta", inactividad=config.SESION_INACTIVIDAD_MINUTOS)
+
+
+@router.get("/actividad")
+async def actividad(request: Request):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    if "auditoria" not in acceso.permisos_de(sesion["usuario"]):
+        raise HTTPException(status_code=403)
+    eventos = await auditoria.recientes(limite=100)
+    return _pagina(request, sesion, "actividad.html", "actividad", eventos=eventos)
+
+
+@router.get("/{clave}")
+async def seccion(request: Request, clave: str):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)        # antes de decir si la sección existe
+    datos = SECCIONES.get(clave)
+    if datos is None or not datos.get("etapa"):
+        raise HTTPException(status_code=404)
+    if datos["permiso"] not in acceso.permisos_de(sesion["usuario"]):
+        raise HTTPException(status_code=403)
+    return _pagina(request, sesion, "proximamente.html", clave, seccion=datos)

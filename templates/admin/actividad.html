@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block titulo %}Actividad{% endblock %}
+{% block contenido %}
+<header class="titular">
+  <h1 class="titular__titulo">Actividad</h1>
+  <p class="titular__bajada">Los últimos 100 movimientos del panel: ingresos, intentos fallidos y cambios de cuenta. Las contraseñas nunca se registran.</p>
+</header>
+
+<section class="bloque" aria-label="Movimientos">
+  {% if eventos %}
+  <div class="tabla-envoltura" tabindex="0" role="region" aria-label="Movimientos del panel">
+    <table class="tabla">
+      <thead>
+        <tr><th scope="col">Qué pasó</th><th scope="col">Cuenta</th><th scope="col">Cuándo</th><th scope="col">Desde</th></tr>
+      </thead>
+      <tbody>
+        {% for e in eventos %}
+        <tr class="{% if e.accion in ('ingreso_fallido', 'ingreso_bloqueado', 'password_fallida') %}es-alerta{% endif %}">
+          <td>{{ e.texto }}{% if e.origen == "api" %} <span class="tabla__nota">(API)</span>{% endif %}</td>
+          <td>{{ e.usuario or "" }}</td>
+          <td class="tabla__fecha">{{ e.fecha | fecha }}</td>
+          <td class="tabla__desde">{{ e.ip or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vacio">Todavía no hay actividad registrada.</p>
+  {% endif %}
+</section>
+{% endblock %}

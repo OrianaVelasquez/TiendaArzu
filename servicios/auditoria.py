@@ -1,0 +1,77 @@
+"""Registro de actividad del panel: quién hizo qué y cuándo.
+
+Nunca se guardan contraseñas, tokens ni datos personales de clientes: solo
+el usuario del panel, la acción, un detalle corto, la IP y el navegador.
+Si el registro falla (por ejemplo, un corte de red), la acción del panel
+sigue adelante: la auditoría nunca debe bloquear el trabajo.
+"""
+
+import logging
+from datetime import datetime, timezone
+
+import config
+from database import db
+
+log = logging.getLogger("arzu.auditoria")
+
+# Acciones que hoy registra el panel (etapa A). Las etapas siguientes suman las suyas.
+ACCIONES = {
+    "ingreso": "Ingresó al panel",
+    "ingreso_fallido": "Intento de ingreso fallido",
+    "ingreso_bloqueado": "Ingreso bloqueado por demasiados intentos",
+    "salida": "Cerró sesión",
+    "password_cambiada": "Cambió la contraseña",
+    "password_fallida": "Contraseña actual incorrecta al intentar cambiarla",
+    "sesion_cerrada": "Cerró una sesión abierta en otro dispositivo",
+    "sesiones_cerradas": "Cerró las sesiones de otros dispositivos",
+}
+
+
+def _ahora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def registrar(accion: str, *, usuario: dict | str | None = None, ip: str | None = None,
+                    agente: str | None = None, detalle: dict | None = None, origen: str = "panel") -> None:
+    if isinstance(usuario, dict):
+        nombre, usuario_id = usuario.get("username"), usuario.get("_id")
+    else:
+        nombre, usuario_id = usuario, None
+    documento = {
+        "tienda_id": config.TIENDA_ID,
+        "fecha": _ahora(),
+        "accion": accion,
+        "usuario": (nombre or "")[:50] or None,
+        "usuario_id": usuario_id,
+        "origen": origen,
+        "ip": (ip or "")[:64] or None,
+        "agente": (agente or "")[:200] or None,
+        "detalle": detalle or None,
+    }
+    try:
+        await db.auditoria.insert_one(documento)
+    except Exception:  # la auditoría nunca bloquea la acción
+        log.exception("No se pudo registrar la acción %s", accion)
+
+
+def _publico(evento: dict) -> dict:
+    return {
+        "fecha": evento["fecha"],
+        "accion": evento["accion"],
+        "texto": ACCIONES.get(evento["accion"], evento["accion"]),
+        "usuario": evento.get("usuario"),
+        "ip": evento.get("ip"),
+        "agente": evento.get("agente"),
+        "origen": evento.get("origen"),
+    }
+
+
+async def recientes(*, usuario: str | None = None, acciones: list[str] | None = None,
+                    limite: int = 20) -> list[dict]:
+    filtro: dict = {"tienda_id": config.TIENDA_ID}
+    if usuario:
+        filtro["usuario"] = usuario
+    if acciones:
+        filtro["accion"] = {"$in": acciones}
+    eventos = await db.auditoria.find(filtro).sort("fecha", -1).limit(max(1, min(limite, 100))).to_list()
+    return [_publico(e) for e in eventos]
