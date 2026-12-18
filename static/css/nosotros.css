@@ -1,0 +1,28 @@
+/* =========================================================================
+   ARZÚ — NOSOTROS
+   ========================================================================= */
+.nosotros { padding: calc(var(--altura-nav) + var(--e-7)) 0 var(--e-9); }
+.nosotros__rejilla {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--e-6) var(--e-8);
+  align-items: start;
+}
+.nosotros__cabeza { grid-column: 1 / -1; }
+.nosotros__cabeza h1 {
+  font-size: var(--t-2xl);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  color: var(--verde-tinta);
+}
+.nosotros__firma { font-size: var(--t-lg); color: var(--rosa-hondo); rotate: -2deg; }
+.nosotros__foto { margin: 0; border-radius: var(--r-arco); overflow: hidden; aspect-ratio: 4 / 5; }
+.nosotros__foto img { width: 100%; height: 100%; object-fit: cover; }
+.nosotros__texto { display: grid; gap: var(--e-4); max-width: 60ch; font-size: var(--t-md); line-height: 1.55; }
+.nosotros__cierre { font-family: var(--f-titulo); font-weight: 500; color: var(--verde-hondo); }
+.nosotros__texto .boton { justify-self: start; margin-top: var(--e-3); }
+
+@media (max-width: 900px) {
+  .nosotros__rejilla { grid-template-columns: 1fr; }
+  .nosotros__foto { max-width: 26rem; }
+}

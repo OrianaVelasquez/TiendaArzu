@@ -1,0 +1,192 @@
+/* =========================================================================
+   ARZÚ — FICHA DE PRODUCTO (dialog)
+   Compartida por el catálogo y el inicio. Markup: templates/partials/detalle.html
+   ========================================================================= */
+
+.detalle {
+  --color-elegido: transparent;
+  width: min(68rem, calc(100vw - 2rem));
+  max-height: min(48rem, calc(100dvh - 2rem));
+  padding: 0;
+  border: 0;
+  border-radius: 2.2rem;
+  background: var(--crema-clara);
+  color: var(--tinta);
+  overflow: hidden;
+  box-shadow: 0 3rem 6rem -2rem rgb(33 24 18 / 0.55);
+}
+.detalle::backdrop {
+  background: rgb(51 40 31 / 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .detalle[open] { animation: detalle-abre 520ms var(--ease-salida); }
+  .detalle[open]::backdrop { animation: velo 400ms ease; }
+  .detalle[data-cerrando="true"] { animation: detalle-cierra 260ms var(--ease-salida) forwards; }
+  .detalle[data-cerrando="true"]::backdrop { animation: velo 260ms ease reverse forwards; }
+}
+@keyframes detalle-abre { from { opacity: 0; transform: translateY(2rem) scale(0.96); } }
+@keyframes detalle-cierra { to { opacity: 0; transform: translateY(1rem) scale(0.97); } }
+@keyframes velo { from { opacity: 0; } }
+
+.detalle__hoja {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  max-height: inherit;
+}
+.detalle__cerrar {
+  position: absolute;
+  top: 1rem; right: 1rem;
+  z-index: 3;
+  width: 2.9rem; height: 2.9rem;
+  display: grid; place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--cacao-hondo);
+  color: var(--crema);
+  transition: transform var(--d-media) var(--ease-resorte);
+}
+.detalle__cerrar svg { width: 1.2rem; }
+.detalle__cerrar:hover { transform: rotate(90deg); }
+
+.detalle__galeria {
+  position: relative;
+  min-height: 0;
+  background: color-mix(in srgb, var(--color-elegido) 28%, var(--rosa-claro));
+  transition: background 600ms var(--ease-salida);
+}
+.detalle__fotos {
+  display: flex;
+  height: 100%;
+  min-height: 24rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.detalle__fotos::-webkit-scrollbar { display: none; }
+.detalle__foto {
+  position: relative;
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  container-type: inline-size;
+}
+.detalle__foto img { width: 100%; height: 100%; object-fit: cover; }
+.detalle__foto .sin-foto {
+  inset: 12%;
+  border-radius: var(--r-arco);
+  background:
+    radial-gradient(circle at 50% 46%, transparent 32%, var(--crema-clara) 33%),
+    repeating-conic-gradient(from 0deg at 50% 46%, var(--miel) 0 3deg, transparent 3deg 15deg);
+}
+.detalle__miniaturas {
+  position: absolute;
+  left: 1rem; bottom: 1rem;
+  display: flex;
+  gap: 0.5rem;
+}
+.detalle__mini {
+  width: 3.4rem; height: 3.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: 0 0 0 2px var(--crema-clara);
+  opacity: 0.75;
+  transition: transform var(--d-media) var(--ease-resorte), opacity var(--d-rapida) ease, box-shadow var(--d-rapida) ease;
+}
+.detalle__mini img { width: 100%; height: 100%; object-fit: cover; }
+.detalle__mini[aria-current="true"] { opacity: 1; transform: scale(1.1); box-shadow: 0 0 0 3px var(--cacao-hondo); }
+
+.detalle__info {
+  display: grid;
+  align-content: start;
+  gap: var(--e-3);
+  padding: var(--e-7) var(--e-6) var(--e-6);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.detalle__cat { color: var(--tinta-suave); font-size: var(--t-sm); }
+.detalle__nombre {
+  padding-right: 3rem;
+  font-size: var(--t-xl);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.detalle__precio { font-size: var(--t-lg); }
+.detalle__stock { font-size: var(--t-sm); }
+.detalle__consulta { margin-top: var(--e-4); }
+/* La marca del estado (cuenta llena / media / vacía) vive en componentes.css (.estado) */
+
+.detalle__colores {
+  margin: var(--e-3) 0 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: var(--e-3);
+}
+.detalle__colores legend { padding: 0; margin-bottom: var(--e-3); font-size: var(--t-sm); }
+.detalle__colores[hidden] { display: none; }
+
+.detalle__comprar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--e-3);
+  margin-top: var(--e-4);
+}
+.detalle__agregar { flex: 1 1 12rem; }
+.detalle__agregar-cuenta {
+  width: 0.9rem; height: 0.9rem;
+  border-radius: 50%;
+  background: var(--color-elegido);
+  box-shadow: inset 0 0 0 1.5px rgb(51 40 31 / 0.35);
+  transform: scale(0);
+  transition: transform var(--d-media) var(--ease-resorte), background var(--d-media) ease;
+}
+.detalle[data-con-color="true"] .detalle__agregar-cuenta { transform: scale(1); }
+.detalle__agregar[data-listo="true"] { animation: listo 600ms var(--ease-resorte); }
+@keyframes listo { 40% { transform: scale(1.05); } }
+
+.detalle__mensaje { min-height: 1.4rem; color: var(--rosa-hondo); font-weight: 600; font-size: var(--t-sm); }
+.detalle__datos {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: var(--e-3);
+  padding-top: var(--e-4);
+  border-top: 1px solid rgb(51 40 31 / 0.12);
+  font-size: var(--t-sm);
+  color: var(--tinta-suave);
+}
+
+@media (max-width: 760px) {
+  /* Ficha como hoja que sube desde abajo */
+  .detalle {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 94dvh;
+    margin: auto 0 0;
+    border-radius: 1.8rem 1.8rem 0 0;
+  }
+  .detalle__hoja { grid-template-columns: 1fr; max-height: 94dvh; overflow-y: auto; overscroll-behavior: contain; }
+  .detalle__fotos { min-height: 0; aspect-ratio: 1 / 1; height: auto; }
+  .detalle__info { overflow: visible; padding: var(--e-5) var(--margen) max(var(--e-6), env(safe-area-inset-bottom)); }
+  .detalle__comprar {
+    position: sticky;
+    bottom: 0;
+    padding: var(--e-3) 0;
+    background: var(--crema-clara);
+    flex-wrap: nowrap;
+  }
+  .detalle__agregar { flex: 1; padding-inline: 1rem; }
+  @media (prefers-reduced-motion: no-preference) {
+    .detalle[open] { animation: hoja-sube 520ms var(--ease-salida); }
+    .detalle[data-cerrando="true"] { animation: hoja-baja 260ms var(--ease-salida) forwards; }
+  }
+}
+@keyframes hoja-sube { from { transform: translateY(100%); } }
+@keyframes hoja-baja { to { transform: translateY(100%); } }
+
+/* Al abrir desde la galería del inicio, la transición compartida reemplaza
+   a la animación propia de la ficha. */
+.detalle[data-transicion="true"]:not([data-cerrando="true"]),
+.detalle[data-transicion="true"]:not([data-cerrando="true"])::backdrop { animation: none; }

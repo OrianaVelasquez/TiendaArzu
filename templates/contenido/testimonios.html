@@ -1,0 +1,36 @@
+{#
+  TESTIMONIOS DEL INICIO
+  ----------------------
+  La sección sólo aparece si hay al menos una reseña REAL y activa.
+  Hoy la lista está vacía, así que el inicio no muestra testimonios.
+  No cargues opiniones inventadas ni de ejemplo.
+
+  Campos de cada reseña:
+    nombre   → nombre de la clienta o cliente (con su permiso)
+    opinion  → texto breve, idealmente menos de 140 caracteres
+    puntaje  → número entero del 1 al 5
+    fecha    → texto libre, por ejemplo "Noviembre 2026"
+    activo   → true para mostrarla, false para ocultarla sin borrarla
+
+  Ejemplo de formato (no es una reseña real):
+    {"nombre": "Nombre", "opinion": "Texto de la reseña.", "puntaje": 5,
+     "fecha": "Mes Año", "activo": true}
+
+  ESTRUCTURA FUTURA (panel administrativo, no implementada todavía)
+  -----------------------------------------------------------------
+  Colección MongoDB `testimonios`:
+    { _id, nombre: str, opinion: str (máx. 280), puntaje: int 1..5,
+      fecha: date, activo: bool, creado: date, actualizado: date }
+
+  API sugerida:
+    GET    /testimonios/            → públicos: sólo activo = true, por fecha desc.
+    GET    /testimonios/todos       → panel (requiere login): incluye inactivos
+    POST   /testimonios/            → crear (requiere login)
+    PUT    /testimonios/{id}        → editar texto, puntaje, fecha (requiere login)
+    PATCH  /testimonios/{id}/activo → activar o desactivar (requiere login)
+    DELETE /testimonios/{id}        → borrar (requiere login)
+
+  Al existir, la ruta del inicio puede pasar `testimonios` en el contexto de
+  la plantilla con estos mismos nombres de campo y este archivo deja de usarse.
+#}
+{% set testimonios = [] %}

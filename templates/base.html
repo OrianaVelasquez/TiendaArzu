@@ -1,0 +1,111 @@
+{% import "contenido/marca.html" as marca with context %}
+{% import "partials/macros.html" as m %}
+{% set ruta = request.url.path %}
+<!DOCTYPE html>
+<html lang="es-AR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block titulo %}Arzú · Accesorios hechos a mano{% endblock %}</title>
+  <meta name="description" content="{% block descripcion %}Aros, pulseras, collares, anillos y tobilleras hechos a mano, cuenta por cuenta. {{ marca.lema }}{% endblock %}">
+  <script>document.documentElement.classList.add("js")</script>
+  <meta name="theme-color" content="#f5f5dc">
+  <meta property="og:site_name" content="Arzú">
+  <meta property="og:title" content="{{ self.titulo() }}">
+  <meta property="og:description" content="{{ self.descripcion() }}">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="{{ request.base_url }}static/fotos/aros-tejidos-celestes-1280.webp">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2349b976'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23f5f5dc'/%3E%3C/svg%3E">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,400..800,0..100,0..1;1,9..144,400..800,0..100,0..1&family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Bagel+Fat+One&family=Caveat+Brush&display=swap">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/componentes.css">
+  {% block estilos %}{% endblock %}
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+
+<body class="{% block clase_body %}{% endblock %}">
+  <a class="saltar-contenido" href="#contenido">Saltar al contenido</a>
+
+  <header class="cabecera" data-cabecera>
+    <div class="cabecera__barra">
+      <a class="marca" href="/" aria-label="Arzú, ir al inicio">Arzú<span class="marca__punto" aria-hidden="true"></span></a>
+
+      <nav class="nav" aria-label="Principal" data-nav>
+        <ul class="nav__lista" role="list">
+          <li><a class="nav__enlace" href="/" {% if ruta == '/' %}aria-current="page"{% endif %}>Inicio</a></li>
+          <li><a class="nav__enlace" href="/productos-tienda" {% if ruta == '/productos-tienda' %}aria-current="page"{% endif %}>Productos</a></li>
+          <li class="nav__item-cats">
+            <button class="nav__enlace" type="button" aria-expanded="false" aria-controls="panel-categorias" data-abre-cats>
+              Categorías
+              <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="panel-cats" id="panel-categorias" data-panel-cats inert>
+              {% for c in marca.categorias %}
+              <a class="panel-cats__item" href="/productos-tienda?categoria={{ c.clave }}">
+                <span class="panel-cats__foto">{{ m.foto(c.foto, "", tamanos="140px") }}</span>
+                {{ c.nombre }}
+              </a>
+              {% endfor %}
+              <a class="panel-cats__todo enlace-subrayado" href="/productos-tienda">Ver toda la colección</a>
+            </div>
+          </li>
+          <li><a class="nav__enlace" href="/nosotros" {% if ruta == '/nosotros' %}aria-current="page"{% endif %}>Nosotros</a></li>
+          <li><a class="nav__enlace" href="/contacto" {% if ruta == '/contacto' %}aria-current="page"{% endif %}>Contacto</a></li>
+        </ul>
+        <span class="nav__cuenta" aria-hidden="true" data-nav-cuenta></span>
+      </nav>
+
+      <a class="boton-bolsa" href="/carrito" data-bolsa aria-label="Carrito" {% if ruta == '/carrito' %}aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8z" />
+          <path d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3" />
+        </svg>
+        <span class="bolsa__contador" data-contador data-vacio="true" aria-hidden="true">0</span>
+      </a>
+
+      <button class="boton-menu" type="button" aria-expanded="false" aria-controls="menu-movil" data-abre-menu>
+        <span class="boton-menu__lineas" aria-hidden="true"></span>
+        <span data-menu-etiqueta>Menú</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="menu-movil" id="menu-movil" data-menu-movil inert>
+    <nav aria-label="Menú del celular">
+      <ul class="menu-movil__lista" role="list">
+        <li><a class="menu-movil__enlace" style="--i:0" href="/" {% if ruta == '/' %}aria-current="page"{% endif %}>Inicio</a></li>
+        <li><a class="menu-movil__enlace" style="--i:1" href="/productos-tienda" {% if ruta == '/productos-tienda' %}aria-current="page"{% endif %}>Productos</a></li>
+        <li><a class="menu-movil__enlace" style="--i:2" href="/nosotros" {% if ruta == '/nosotros' %}aria-current="page"{% endif %}>Nosotros</a></li>
+        <li><a class="menu-movil__enlace" style="--i:3" href="/contacto" {% if ruta == '/contacto' %}aria-current="page"{% endif %}>Contacto</a></li>
+        <li><a class="menu-movil__enlace" style="--i:4" href="/carrito" {% if ruta == '/carrito' %}aria-current="page"{% endif %}>Carrito</a></li>
+      </ul>
+      <p class="nota-mano" style="margin-top: 1.5rem; color: var(--cacao-hondo)">Categorías</p>
+      <div class="menu-movil__cats">
+        {% for c in marca.categorias %}
+        <a class="ficha" href="/productos-tienda?categoria={{ c.clave }}">{{ c.nombre }}</a>
+        {% endfor %}
+      </div>
+    </nav>
+    <div class="menu-movil__pie">
+      <span class="menu-movil__foto" aria-hidden="true">{{ m.foto("aros-tejidos-celestes", "", tamanos="160px") }}</span>
+      <p>{{ marca.lema }}</p>
+    </div>
+  </div>
+
+  <main id="contenido" tabindex="-1">
+    {% block contenido %}{% endblock %}
+  </main>
+
+  {% include "partials/pie.html" %}
+
+  <div class="avisos" data-avisos role="status" aria-live="polite" popover="manual"></div>
+
+  {% block scripts %}{% endblock %}
+</body>
+
+</html>

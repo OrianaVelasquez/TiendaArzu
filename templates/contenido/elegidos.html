@@ -1,0 +1,25 @@
+{#
+  ELEGIDOS POR ARZÚ: qué productos se destacan en el inicio
+  ---------------------------------------------------------
+  `ids` es la lista de productos destacados, en el orden en que se muestran.
+  Cada valor es el `_id` de un producto de MongoDB, el mismo que aparece en
+  la dirección de su ficha: /productos-tienda?producto=<id>
+
+    {% set ids = [
+      "665f1c...a1",
+      "665f1c...b2",
+    ] %}
+
+  Reglas (las aplica static/js/portada.js):
+    - Sólo se muestran productos que existen y tienen al menos una foto.
+    - El primero de la lista es la pieza protagonista.
+    - Se muestran hasta 6. Si hay más productos en la tienda, aparece el
+      enlace "Ver toda la colección".
+    - Con 0 o 1 producto con foto, la sección no se muestra.
+    - Si la lista está vacía, se eligen automáticamente productos reales con
+      foto, primero los que tienen stock.
+
+  Cuando exista el panel administrativo, esta lista puede reemplazarse por un
+  campo `destacado` (o un orden) guardado en MongoDB, sin cambiar el diseño.
+#}
+{% set ids = [] %}

@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% import "contenido/marca.html" as marca %}
+{% import "contenido/testimonios.html" as resenas %}
+{% import "contenido/elegidos.html" as elegidos %}
+{% import "partials/macros.html" as m %}
+
+{% block estilos %}
+<link rel="stylesheet" href="/static/css/portada.css">
+<link rel="stylesheet" href="/static/css/detalle.css">
+<link rel="preload" as="image" href="/static/fotos/puesto-exhibidor-1280.webp" imagesrcset="/static/fotos/puesto-exhibidor-640.webp 640w, /static/fotos/puesto-exhibidor-1280.webp 1280w" imagesizes="(max-width: 900px) 62vw, 24vw">
+{% endblock %}
+
+{% block contenido %}
+
+{# ============================ 1. PORTADA ============================ #}
+<section class="portada" aria-labelledby="titulo-portada" data-portada>
+  <svg class="hilo" data-hilo viewBox="0 0 1440 720" preserveAspectRatio="none" aria-hidden="true">
+    <path class="hilo__trazo" pathLength="1" d="M-30 610 C 120 650, 250 590, 350 500 S 540 520, 660 650 S 1000 668, 1210 612 S 1400 440, 1480 380" />
+    <g class="hilo__cuentas"></g>
+  </svg>
+
+  <div class="envoltura portada__rejilla">
+    <div class="portada__fotos">
+      <span class="portada__mancha" aria-hidden="true"></span>
+      <figure class="foto-portada fp-1" data-prof="18" data-velocidad="-0.06">
+        <div class="foto-portada__marco">{{ m.foto("puesto-exhibidor", "Exhibidor de madera de Arzú con aros de colores, al aire libre", tamanos="(max-width: 900px) 62vw, 24vw", prioridad=true) }}</div>
+      </figure>
+      <figure class="foto-portada fp-2" data-prof="-24" data-velocidad="0.08">
+        <div class="foto-portada__marco">{{ m.foto("pulsera-flores-bandeja", "Pulsera de flores rosa sobre una bandeja blanca con forma de nube", tamanos="(max-width: 900px) 40vw, 15vw") }}</div>
+      </figure>
+      <figure class="foto-portada fp-3" data-prof="-36" data-velocidad="0.14">
+        <div class="foto-portada__marco">{{ m.foto("aros-tejidos-celestes", "Aros tejidos con cristales celestes", tamanos="(max-width: 900px) 30vw, 11vw") }}</div>
+      </figure>
+    </div>
+
+    <div class="portada__texto">
+      <p class="portada__saludo nota-mano">Bienvenidos a</p>
+      <h1 id="titulo-portada" class="portada__marca">
+        <span class="portada__letras" aria-hidden="true">
+          <span class="letra" style="--i:0"><span>A</span></span><span class="letra" style="--i:1"><span>r</span></span><span class="letra" style="--i:2"><span>z</span></span><span class="letra" style="--i:3"><span>ú</span></span>
+        </span>
+        <span class="solo-lectores">Arzú, accesorios hechos a mano</span>
+      </h1>
+      <p class="portada__bajada">
+        Accesorios que le dan color, personalidad y un toque único a cada uno de tus looks.
+        Pulseras, collares, chokers y mucho más, con combinaciones de colores y texturas para salir de lo convencional.
+      </p>
+      <p class="portada__lema">Todo en exceso es malo, <em>menos los accesorios.</em></p>
+      <div class="portada__acciones">
+        <a class="boton boton--verde" href="/productos-tienda">Descubrí tu próximo favorito</a>
+        <a class="enlace-subrayado" href="#elegidos" data-enlace-elegidos>Ver los elegidos</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ============================ 2. ELEGIDOS POR ARZÚ ============================ #}
+{# Qué productos se muestran: templates/contenido/elegidos.html
+   Composición y reglas (0-1 oculta, 2, 3, 4-6, más de 6): static/js/portada.js
+   La sección empieza oculta y sólo aparece si hay al menos 2 piezas con foto. #}
+<section class="elegidos festonado" id="elegidos" aria-labelledby="titulo-elegidos"
+         data-elegidos data-ids='{{ elegidos.ids | tojson }}' hidden>
+  <div class="envoltura">
+    <div class="elegidos__cabeza">
+      <h2 id="titulo-elegidos" class="elegidos__titulo">Elegidos por Arzú</h2>
+      <p class="elegidos__bajada">Piezas que elegimos de la colección. Tocá una para ver sus colores y sumarla al carrito.</p>
+    </div>
+    <ul class="elegidos__lista" role="list" data-lista-elegidos data-revelar></ul>
+    <p class="elegidos__pie" data-pie-elegidos hidden>
+      <a class="enlace-subrayado" href="/productos-tienda">Ver toda la colección</a>
+    </p>
+  </div>
+</section>
+
+{# ============================ 3. CÓMO COMPRAR ============================ #}
+{# Envíos y pagos salen de templates/contenido/marca.html #}
+<section class="como-comprar festonado" aria-labelledby="titulo-como-comprar">
+  <div class="envoltura">
+    <h2 id="titulo-como-comprar" class="como-comprar__titulo">Cómo comprar</h2>
+    <ol class="pasos" role="list" data-revelar>
+      <li class="paso" style="--i:0">
+        <span class="paso__cuenta" aria-hidden="true">1</span>
+        <h3 class="paso__titulo">Elegís tu accesorio</h3>
+        <p class="paso__texto">Sumalo al carrito y dejanos tu nombre y un teléfono.</p>
+      </li>
+      <li class="paso" style="--i:1">
+        <span class="paso__cuenta" aria-hidden="true">2</span>
+        <h3 class="paso__titulo">Nos contactamos para confirmar tu pedido</h3>
+        <p class="paso__texto">Te escribimos para confirmarlo y acordar el pago: {{ marca.pagos[:-1] | join(", ") | lower }} o {{ marca.pagos[-1] | lower }}.</p>
+      </li>
+      <li class="paso" style="--i:2">
+        <span class="paso__cuenta" aria-hidden="true">3</span>
+        <h3 class="paso__titulo">Coordinamos el envío o la entrega</h3>
+        <p class="paso__texto">Por Correo Argentino o Andreani, en un punto de encuentro o por Uber Moto.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+{# ============================ 4. TESTIMONIOS ============================ #}
+{# Sólo se muestra si hay reseñas reales y activas en templates/contenido/testimonios.html #}
+{% set resenas_activas = resenas.testimonios | selectattr("activo") | list %}
+{% if resenas_activas %}
+<section class="testimonios" aria-labelledby="titulo-testimonios">
+  <div class="envoltura">
+    <div class="testimonios__cabeza">
+      <h2 id="titulo-testimonios" class="testimonios__titulo">Testimonios</h2>
+      <p class="testimonios__frase nota-mano">Lo que se lleva puesto, se cuenta.</p>
+    </div>
+
+    <ul class="testimonios__lista" role="list" data-revelar>
+      {% for t in resenas_activas %}
+      <li class="testimonio" style="--i:{{ loop.index0 }}">
+        <figure>
+          <div class="testimonio__puntaje" role="img" aria-label="Puntaje: {{ t.puntaje }} de 5">
+            {% for k in range(5) %}<span{% if k < t.puntaje %} data-lleno{% endif %}></span>{% endfor %}
+          </div>
+          <blockquote class="testimonio__texto"><p>{{ t.opinion }}</p></blockquote>
+          <figcaption class="testimonio__autora">
+            <span class="testimonio__nombre">{{ t.nombre }}</span>
+            <span class="testimonio__fecha">{{ t.fecha }}</span>
+          </figcaption>
+        </figure>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+
+{% include "partials/detalle.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/portada.js"></script>
+{% endblock %}

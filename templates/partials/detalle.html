@@ -1,0 +1,46 @@
+{# Ficha de producto (dialog). Se completa desde static/js/detalle.js.
+   La incluyen el catálogo (productos.html) y el inicio (index.html). #}
+{% import "contenido/marca.html" as marca %}
+<dialog class="detalle" data-detalle aria-labelledby="detalle-nombre">
+  <div class="detalle__hoja">
+    <button class="detalle__cerrar" type="button" data-cerrar-detalle aria-label="Cerrar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+    </button>
+    <div class="detalle__galeria">
+      <div class="detalle__fotos" data-fotos tabindex="0" aria-label="Fotos del producto"></div>
+      <div class="detalle__miniaturas" data-miniaturas></div>
+    </div>
+    <div class="detalle__info">
+      <p class="detalle__cat" data-d-cat></p>
+      <h2 id="detalle-nombre" class="detalle__nombre" data-d-nombre></h2>
+      <p class="detalle__precio precio" data-d-precio></p>
+      <p class="detalle__stock estado" data-d-stock></p>
+      <fieldset class="detalle__colores" data-d-colores-caja>
+        <legend>Color: <strong data-d-color-nombre>elegí uno</strong></legend>
+        <div class="colores-selector" data-d-colores></div>
+      </fieldset>
+      <div class="detalle__comprar">
+        <div class="cantidad" data-d-cantidad>
+          <button type="button" data-menos aria-label="Restar una unidad">−</button>
+          <output aria-live="polite" data-valor>1</output>
+          <button type="button" data-mas aria-label="Sumar una unidad">+</button>
+        </div>
+        <button class="boton boton--accion detalle__agregar" type="button" data-agregar>
+          <span class="detalle__agregar-cuenta" aria-hidden="true"></span>
+          <span data-agregar-texto>Agregar al carrito</span>
+        </button>
+      </div>
+      <p class="detalle__mensaje" data-d-mensaje role="alert"></p>
+      <ul class="detalle__datos" role="list">
+        <li><strong>Envíos:</strong> {{ marca.envios | join(", ") }}.</li>
+        <li><strong>Pagos:</strong> {{ marca.pagos | join(", ") | lower | capitalize }}.</li>
+        <li>¿Dudas sobre esta pieza? <a href="/contacto">Escribinos</a>.</li>
+      </ul>
+      {# Sólo aparece si hay un número cargado en contenido/marca.html (`whatsapp`).
+         detalle.js completa el mensaje con el nombre de la pieza. #}
+      {% if marca.whatsapp %}
+      <a class="boton boton--chico detalle__consulta" data-consulta-whatsapp data-numero="{{ marca.whatsapp }}" href="https://wa.me/{{ marca.whatsapp }}" target="_blank" rel="noopener">Consultar por WhatsApp</a>
+      {% endif %}
+    </div>
+  </div>
+</dialog>

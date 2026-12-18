@@ -1,0 +1,205 @@
+// Ficha de producto en un <dialog>: galería, colores, stock, cantidad y agregar al carrito.
+
+import { el, formatearPrecio, nombreCategoria, colorValido, nombreColor } from "./utilidades.js";
+import { fotoProducto, sinFoto, estadoStock } from "./piezas.js";
+import { agregarAlCarrito, leerCarrito } from "./carrito-estado.js";
+import { mostrarAviso, volarAlCarrito } from "./app.js";
+
+const dialogo = document.querySelector("[data-detalle]");
+const $ = (sel) => dialogo.querySelector(sel);
+
+const nodos = {
+  fotos: $("[data-fotos]"),
+  miniaturas: $("[data-miniaturas]"),
+  cat: $("[data-d-cat]"),
+  nombre: $("[data-d-nombre]"),
+  precio: $("[data-d-precio]"),
+  stock: $("[data-d-stock]"),
+  coloresCaja: $("[data-d-colores-caja]"),
+  colores: $("[data-d-colores]"),
+  colorNombre: $("[data-d-color-nombre]"),
+  menos: $("[data-menos]"),
+  mas: $("[data-mas]"),
+  valor: $("[data-valor]"),
+  agregar: $("[data-agregar]"),
+  agregarTexto: $("[data-agregar-texto]"),
+  mensaje: $("[data-d-mensaje]"),
+};
+
+let actual = null;
+let cantidad = 1;
+let color = null;
+let alCerrar = null;
+
+function disponible() {
+  if (!actual) return 0;
+  const enCarrito = leerCarrito()
+    .filter((i) => i.producto_id === actual._id)
+    .reduce((s, i) => s + i.cantidad, 0);
+  return Math.max(0, (Number(actual.stock) || 0) - enCarrito);
+}
+
+function pintarCantidad() {
+  const max = disponible();
+  cantidad = Math.max(1, Math.min(cantidad, Math.max(1, max)));
+  nodos.valor.textContent = String(cantidad);
+  nodos.menos.disabled = cantidad <= 1;
+  nodos.mas.disabled = cantidad >= max;
+  const sinStock = (Number(actual.stock) || 0) <= 0;
+  nodos.agregar.disabled = sinStock || max <= 0;
+  nodos.agregarTexto.textContent = sinStock ? "Sin stock por ahora" : max <= 0 ? "Ya está todo en tu carrito" : "Agregar al carrito";
+}
+
+function pintarStock() {
+  const { nivel, texto } = estadoStock(actual);
+  nodos.stock.textContent = texto;
+  nodos.stock.dataset.nivel = nivel;
+}
+
+// Consulta por WhatsApp: el enlace sólo existe si hay un número configurado
+// en templates/contenido/marca.html (`whatsapp`). El mensaje nombra la pieza.
+function pintarConsulta() {
+  const enlace = dialogo.querySelector("[data-consulta-whatsapp]");
+  if (!enlace) return;
+  const texto = `Hola, quiero consultar por ${actual.nombre || "un accesorio"} de Arzú.`;
+  enlace.href = `https://wa.me/${enlace.dataset.numero}?text=${encodeURIComponent(texto)}`;
+}
+
+function irAFoto(i) {
+  const foto = nodos.fotos.children[i];
+  if (!foto) return;
+  nodos.fotos.scrollTo({ left: foto.offsetLeft, behavior: "smooth" });
+}
+
+function pintarGaleria() {
+  const fotos = (actual.fotos || []).filter((f) => typeof f === "string" && f.trim());
+  nodos.fotos.replaceChildren();
+  nodos.miniaturas.replaceChildren();
+  if (!fotos.length) {
+    nodos.fotos.append(el("div", { class: "detalle__foto" }, sinFoto(actual)));
+    return;
+  }
+  fotos.forEach((src, i) => {
+    nodos.fotos.append(el("div", { class: "detalle__foto" },
+      el("img", { src, alt: `${actual.nombre}, foto ${i + 1} de ${fotos.length}`, decoding: "async", loading: i === 0 ? "eager" : "lazy" })));
+  });
+  if (fotos.length > 1) {
+    fotos.forEach((src, i) => {
+      nodos.miniaturas.append(el("button", {
+        type: "button",
+        class: "detalle__mini",
+        "aria-label": `Ver foto ${i + 1}`,
+        "aria-current": i === 0 ? "true" : "false",
+        onclick: () => irAFoto(i),
+      }, el("img", { src, alt: "", loading: "lazy" })));
+    });
+  }
+}
+
+// Marca la miniatura de la foto visible al deslizar
+nodos.fotos.addEventListener("scroll", () => {
+  const i = Math.round(nodos.fotos.scrollLeft / Math.max(1, nodos.fotos.clientWidth));
+  [...nodos.miniaturas.children].forEach((b, k) => b.setAttribute("aria-current", String(k === i)));
+}, { passive: true });
+
+function elegirColor(c) {
+  color = c;
+  nodos.colorNombre.textContent = c ? nombreColor(c) : "elegí uno";
+  dialogo.style.setProperty("--color-elegido", c || "transparent");
+  dialogo.dataset.conColor = String(Boolean(c));
+  nodos.mensaje.textContent = "";
+}
+
+function pintarColores() {
+  const colores = (actual.colores || []).filter(colorValido);
+  nodos.colores.replaceChildren();
+  nodos.coloresCaja.hidden = colores.length === 0;
+  colores.forEach((c, i) => {
+    const input = el("input", { type: "radio", name: "color-detalle", value: c, "aria-label": nombreColor(c) });
+    input.addEventListener("change", () => elegirColor(c));
+    nodos.colores.append(el("label", { class: "color-opcion", style: `--c:${c}`, title: nombreColor(c) }, input, el("span")));
+    if (colores.length === 1 && i === 0) { input.checked = true; }
+  });
+  elegirColor(colores.length === 1 ? colores[0] : null);
+}
+
+export function abrirDetalle(producto, { cerrar } = {}) {
+  actual = producto;
+  cantidad = 1;
+  alCerrar = cerrar || null;
+  const cat = nombreCategoria(producto.categoria);
+  nodos.cat.textContent = producto.tipo ? `${cat}, ${producto.tipo}` : cat;
+  nodos.nombre.textContent = producto.nombre || "Sin nombre";
+  nodos.precio.textContent = formatearPrecio(producto.precio);
+  nodos.mensaje.textContent = "";
+  pintarGaleria();
+  pintarStock();
+  pintarConsulta();
+  pintarColores();
+  pintarCantidad();
+  if (!dialogo.open) dialogo.showModal();
+  nodos.fotos.scrollLeft = 0;
+  document.documentElement.style.overflow = "hidden";
+}
+
+export function cerrarDetalle() {
+  if (!dialogo.open) return;
+  dialogo.dataset.cerrando = "true";
+  const terminar = () => {
+    dialogo.dataset.cerrando = "false";
+    dialogo.close();
+  };
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) terminar();
+  else setTimeout(terminar, 260);
+}
+
+dialogo.addEventListener("close", () => {
+  document.documentElement.style.overflow = "";
+  dialogo.dataset.cerrando = "false";
+  const cb = alCerrar;
+  alCerrar = null;
+  actual = null;
+  cb?.();
+});
+
+dialogo.addEventListener("cancel", (e) => { e.preventDefault(); cerrarDetalle(); });
+dialogo.querySelector("[data-cerrar-detalle]").addEventListener("click", cerrarDetalle);
+// Clic en el fondo oscuro
+dialogo.addEventListener("click", (e) => { if (e.target === dialogo) cerrarDetalle(); });
+
+nodos.menos.addEventListener("click", () => { cantidad--; pintarCantidad(); });
+nodos.mas.addEventListener("click", () => { cantidad++; pintarCantidad(); });
+
+nodos.agregar.addEventListener("click", async () => {
+  if (!actual) return;
+  const hayColores = !nodos.coloresCaja.hidden;
+  if (hayColores && !color) {
+    nodos.mensaje.textContent = "Elegí un color para continuar.";
+    nodos.coloresCaja.animate(
+      [{ transform: "translateX(0)" }, { transform: "translateX(-6px)" }, { transform: "translateX(6px)" }, { transform: "translateX(0)" }],
+      { duration: 320, easing: "ease-in-out" },
+    );
+    nodos.colores.querySelector("input")?.focus();
+    return;
+  }
+  const producto = actual;
+  const resultado = agregarAlCarrito(producto, { color, cantidad });
+  if (!resultado.ok) {
+    nodos.mensaje.textContent = resultado.motivo;
+    pintarCantidad();
+    return;
+  }
+  nodos.agregar.dataset.listo = "true";
+  nodos.agregarTexto.textContent = "¡Agregado!";
+  await volarAlCarrito(nodos.agregar, color || "#49b976");
+  mostrarAviso({
+    titulo: `Sumaste ${producto.nombre}`,
+    texto: resultado.motivo || `${resultado.cantidad} ${resultado.cantidad === 1 ? "unidad" : "unidades"}${color ? `, color ${nombreColor(color)}` : ""}.`,
+    foto: fotoProducto(producto),
+    enlace: { href: "/carrito", texto: "Ver carrito" },
+  });
+  setTimeout(() => {
+    nodos.agregar.dataset.listo = "false";
+    if (actual === producto) { cantidad = 1; pintarCantidad(); }
+  }, 900);
+});

@@ -1,0 +1,52 @@
+{# Macros reutilizables de la tienda #}
+
+{# Foto editorial optimizada (dos tamaños WebP generados en /static/fotos/) #}
+{% macro foto(nombre, alt, clase="", tamanos="(max-width: 700px) 92vw, 45vw", prioridad=false) -%}
+<img class="{{ clase }}"
+  src="/static/fotos/{{ nombre }}-640.webp"
+  srcset="/static/fotos/{{ nombre }}-640.webp 640w, /static/fotos/{{ nombre }}-1280.webp 1280w"
+  sizes="{{ tamanos }}"
+  alt="{{ alt }}"
+  {% if prioridad %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %}
+  decoding="async">
+{%- endmacro %}
+
+{# Precio en pesos con separador de miles: 6000 -> $ 6.000 #}
+{% macro precio(valor) -%}
+$ {{ "{:,.0f}".format(valor or 0).replace(",", ".") }}
+{%- endmacro %}
+
+{# Tarjeta de producto ("pieza"). Misma estructura que arma static/js/piezas.js #}
+{% macro pieza(p) -%}
+{% set id = p["_id"] | string %}
+<article class="pieza">
+  <a class="pieza__enlace" href="/productos-tienda?producto={{ id }}">
+    <div class="pieza__foto">
+      {% if p.fotos %}
+      <img src="{{ p.fotos[0] }}" alt="{{ p.nombre }}" loading="lazy" decoding="async">
+      {% else %}
+      <div class="sin-foto" aria-hidden="true">
+        <span class="sin-foto__inicial">{{ (p.nombre or "A")[:1] | upper }}</span>
+        <span class="sin-foto__texto">foto en camino</span>
+      </div>
+      {% endif %}
+      <span class="pieza__ver" aria-hidden="true">Ver pieza</span>
+    </div>
+    {% if (p.stock or 0) <= 0 %}
+    <span class="sticker sticker--agotado">Sin stock</span>
+    {% elif p.stock <= 3 %}
+    <span class="sticker sticker--poco">¡Quedan pocas unidades!</span>
+    {% endif %}
+    <div class="pieza__info">
+      <h3 class="pieza__nombre">{{ p.nombre }}</h3>
+      <p class="pieza__precio precio">{{ precio(p.precio) }}</p>
+      <p class="pieza__cat">{{ p.categoria | capitalize }}{% if p.tipo %}, {{ p.tipo }}{% endif %}</p>
+    </div>
+  </a>
+  {% if p.colores %}
+  <ul class="pieza__colores" aria-label="Colores disponibles">
+    {% for c in p.colores %}<li style="--c: {{ c }}"><span class="solo-lectores">{{ c }}</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+</article>
+{%- endmacro %}

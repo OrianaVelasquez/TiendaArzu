@@ -1,0 +1,32 @@
+{#
+  Íconos de redes sociales: un solo componente para el pie y para Contacto.
+  Uso:  {% import "partials/redes.html" as redes %}
+        {{ redes.iconos(marca.redes) }}
+  Los enlaces se configuran en templates/contenido/marca.html (`redes`).
+  Si una red no tiene URL, el ícono se muestra atenuado como "enlace pendiente"
+  y no es un enlace (no lleva a ningún lado ni simula funcionar).
+#}
+
+{% macro dibujo(icono) -%}
+{%- if icono == "instagram" -%}
+<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17.2" cy="6.8" r="1.15" fill="currentColor"/></svg>
+{%- elif icono == "facebook" -%}
+<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13.4 21v-7.6h2.6l.4-3h-3V8.5c0-.9.3-1.5 1.5-1.5h1.6V4.3c-.3 0-1.2-.1-2.3-.1-2.3 0-3.9 1.4-3.9 4v2.2H7.7v3h2.6V21h3.1z"/></svg>
+{%- elif icono == "tiktok" -%}
+<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16.6 3h-3v11.7a2.6 2.6 0 1 1-2.6-2.6c.3 0 .5 0 .8.1V9.1a5.7 5.7 0 1 0 4.8 5.6V8.9a7.2 7.2 0 0 0 4.2 1.3V7.2a4.2 4.2 0 0 1-4.2-4.2z"/></svg>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro iconos(lista, clase="") -%}
+<ul class="redes {{ clase }}" role="list">
+  {% for r in lista %}
+  <li>
+    {% if r.url %}
+    <a class="redes__icono" href="{{ r.url }}" target="_blank" rel="noopener" aria-label="{{ r.nombre }} de Arzú (se abre en otra pestaña)">{{ dibujo(r.icono) }}</a>
+    {% else %}
+    <span class="redes__icono redes__icono--pendiente" title="{{ r.nombre }}: enlace pendiente">{{ dibujo(r.icono) }}<span class="solo-lectores">{{ r.nombre }}: enlace pendiente</span></span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{%- endmacro %}

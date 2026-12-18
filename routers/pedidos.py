@@ -1,0 +1,62 @@
+from typing import Annotated
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from database import db
+from models.pedido import CambioEstado, Pedido
+from security import get_current_user
+from servicios import pedidos as servicio
+
+router = APIRouter(prefix="/pedidos", tags=["pedidos"])
+
+
+# Contrato existente: recibe {nombre, telefono, items} y devuelve {id, total}.
+# Ahora además valida y reserva stock, y devuelve numero, estado y reserva_vence.
+# Header opcional Idempotency-Key: si se repite, devuelve el mismo pedido.
+@router.post("/", status_code=201)
+async def crear_pedido(
+    pedido: Pedido,
+    idempotency_key: Annotated[str | None, Header(max_length=100)] = None,
+):
+    documento = await servicio.crear_pedido(pedido, idempotency_key)
+    return {
+        "id": str(documento["_id"]),
+        "total": documento["total"],
+        "numero": documento.get("numero"),
+        "estado": documento.get("estado"),
+        "reserva_vence": documento.get("reserva_vence"),
+    }
+
+
+@router.get("/", dependencies=[Depends(get_current_user)])  # ve todos
+async def listar(estado: str | None = None):
+    filtro = {}
+    if estado is not None:
+        filtro["estado"] = estado
+    pedidos = await db.pedidos.find(filtro).sort("_id", -1).to_list()
+    return [servicio.publico(p) for p in pedidos]
+
+
+async def _buscar(referencia: str) -> dict:
+    """Acepta el _id o el número legible (ARZ-000123)."""
+    if ObjectId.is_valid(referencia):
+        pedido = await db.pedidos.find_one({"_id": ObjectId(referencia)})
+    else:
+        pedido = await db.pedidos.find_one({"numero": referencia.upper()})
+    if pedido is None:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    return pedido
+
+
+@router.get("/{referencia}", dependencies=[Depends(get_current_user)])
+async def ver(referencia: str):
+    return servicio.publico(await _buscar(referencia))
+
+
+@router.patch("/{referencia}/estado", dependencies=[Depends(get_current_user)])
+async def cambiar_estado(referencia: str, cambio: CambioEstado):
+    pedido = await _buscar(referencia)
+    actualizado, hubo_cambio = await servicio.cambiar_estado(
+        pedido["_id"], cambio.estado, motivo=cambio.motivo, origen="panel")
+    return {"pedido": servicio.publico(actualizado), "cambio": hubo_cambio}

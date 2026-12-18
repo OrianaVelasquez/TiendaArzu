@@ -1,0 +1,53 @@
+{#
+  PIE DE PÁGINA GLOBAL
+  Lo incluye base.html, así que es el mismo en todas las páginas
+  (inicio, productos y categorías, contacto, nosotros, carrito y fichas).
+  Los datos (envíos, pagos, redes) salen de templates/contenido/marca.html.
+#}
+{% import "contenido/marca.html" as marca %}
+{% import "partials/redes.html" as redes %}
+<footer class="pie">
+  <div class="envoltura pie__rejilla">
+    <div class="pie__marca">
+      <a class="marca marca--pie" href="/" aria-label="Arzú, ir al inicio">Arzú<span class="marca__punto" aria-hidden="true"></span></a>
+      <p>Accesorios hechos a mano, cuenta por cuenta.</p>
+      {{ redes.iconos(marca.redes, "redes--pie") }}
+    </div>
+
+    <nav class="pie__columna" aria-label="Secciones del sitio">
+      <h2>Tienda</h2>
+      <ul role="list">
+        <li><a href="/">Inicio</a></li>
+        <li><a href="/productos-tienda">Productos</a></li>
+        <li><a href="/nosotros">Nosotros</a></li>
+        <li><a href="/contacto">Contacto</a></li>
+        <li><a href="/carrito">Carrito</a></li>
+      </ul>
+    </nav>
+
+    <div class="pie__columna">
+      <h2>Envíos</h2>
+      <ul role="list">
+        {% for e in marca.envios %}<li>{{ e }}</li>{% endfor %}
+      </ul>
+    </div>
+
+    <div class="pie__columna">
+      <h2>Formas de pago</h2>
+      <ul role="list">
+        {% for p in marca.pagos %}<li>{{ p }}</li>{% endfor %}
+      </ul>
+    </div>
+
+    <div class="pie__columna pie__medida">
+      <h2>A medida</h2>
+      <p>Contanos qué modelo y qué colores querés, y lo armamos para vos.</p>
+      <a class="pie__accion" href="/contacto#a-medida">Pedí tu accesorio</a>
+    </div>
+  </div>
+
+  <div class="envoltura pie__legal">
+    <span>© {{ anio | default("2026") }} Arzú. Todos los derechos reservados.</span>
+    <span>Precios en pesos argentinos.</span>
+  </div>
+</footer>

@@ -1,0 +1,64 @@
+{#
+  CONTENIDO DE MARCA — un solo lugar para los datos editables de la tienda.
+
+  Hoy vive en esta plantilla. Cuando exista el panel administrativo, el backend
+  podrá entregar estos mismos datos (desde MongoDB) en el contexto de la página
+  y las plantillas seguirán funcionando sin cambios de diseño.
+
+  Fotos editoriales: nombre base de un archivo en /static/fotos/
+  (se generan con herramientas/optimizar_fotos_marca.py).
+#}
+
+{# Redes sociales oficiales: completar `url` con el enlace real de cada cuenta,
+   por ejemplo "https://www.instagram.com/<usuario>/".
+   Se muestran como íconos en el pie de todas las páginas y en Contacto
+   (templates/partials/redes.html). Si un enlace está vacío, el ícono aparece
+   atenuado y marcado como "enlace pendiente", sin ser un enlace que no funciona. #}
+{% set redes = [
+  {"nombre": "Instagram", "icono": "instagram", "url": "https://www.instagram.com/arzu_tuestilo/"},
+  {"nombre": "Facebook", "icono": "facebook", "url": "https://www.facebook.com/Arzu.tuestilo/"},
+  {"nombre": "TikTok", "icono": "tiktok", "url": "https://www.tiktok.com/@arztuestilo/"},
+] %}
+
+{# Correo para recibir las consultas del formulario de Contacto (accesorios a medida).
+   Vacío = el formulario no puede enviar por correo. Ver también `whatsapp` abajo. #}
+{% set correo_consultas = "" %}
+
+{# Categorías que muestra la navegación y la portada.
+   `clave` es lo que se busca en el campo `categoria` de cada producto
+   (sin importar mayúsculas, tildes ni singular/plural). #}
+{% set categorias = [
+  {"clave": "aros", "nombre": "Aros", "foto": "cat-aros",
+   "alt": "Aros tejidos con cristales fucsia sobre un plato blanco",
+   "bajada": "Tejidos, colgantes y con perlas"},
+  {"clave": "pulseras", "nombre": "Pulseras", "foto": "cat-pulseras",
+   "alt": "Pulsera de flores rosa en una muñeca",
+   "bajada": "De cristal, flores y perlas"},
+  {"clave": "collares", "nombre": "Collares", "foto": "cat-collares",
+   "alt": "Collar de mostacillas rosa con perla blanca colgado de una rama",
+   "bajada": "Gargantillas, dijes y mostacillas"},
+  {"clave": "anillos", "nombre": "Anillos", "foto": "cat-anillos",
+   "alt": "Anillo con flor de perlas en una mano",
+   "bajada": "Flores de perlas y cristal"},
+  {"clave": "tobilleras", "nombre": "Tobilleras", "foto": "cat-tobilleras",
+   "alt": "Tira de cristales celestes colgada de una rama",
+   "bajada": "Livianas, para el verano"},
+] %}
+
+{# Número de WhatsApp para consultas: ficha de cada pieza y formulario de Contacto.
+   Formato internacional, sólo dígitos y sin "+": por ejemplo 5491123456789
+   (54 país, 9 celular, 11 área). Vacío = no se muestra ningún botón. #}
+{% set whatsapp = "" %}
+
+{% set envios =["Correo Argentino y Andreani", "Punto de encuentro", "Uber Moto"] %}
+{% set pagos = ["Débito", "Crédito", "Efectivo"] %}
+
+{% set beneficios = [
+  {"titulo": "Envíos a todo el país", "texto": "Por Correo Argentino o Andreani."},
+  {"titulo": "Punto de encuentro", "texto": "Coordinamos la entrega en persona."},
+  {"titulo": "Uber Moto", "texto": "Para cuando lo querés hoy mismo."},
+  {"titulo": "Pagás como te quede cómodo", "texto": "Débito, crédito o efectivo."},
+  {"titulo": "Accesorios a medida", "texto": "Elegí colores y armamos tu pieza."},
+] %}
+
+{% set lema = "Todo en exceso es malo, menos los accesorios." %}

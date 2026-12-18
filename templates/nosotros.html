@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as m %}
+
+{# Página "Nosotros". Necesita la ruta GET /nosotros en routers/paginas.py
+   (pendiente de aprobación). Texto tomado del diseño de Figma. #}
+
+{% block titulo %}Nosotros · Arzú{% endblock %}
+{% block descripcion %}La historia de Arzú: accesorios juveniles, llenos de color, texturas y formas, para expresar tu estilo.{% endblock %}
+
+{% block estilos %}
+<link rel="stylesheet" href="/static/css/nosotros.css">
+{% endblock %}
+
+{% block contenido %}
+<article class="nosotros">
+  <div class="envoltura nosotros__rejilla">
+    <header class="nosotros__cabeza">
+      <h1>Nosotros</h1>
+      <p class="nota-mano nosotros__firma">color, creatividad y personalidad</p>
+    </header>
+
+    <figure class="nosotros__foto">
+      {{ m.foto("pulsera-flores-muneca", "Pulsera tejida de flores fucsia y doradas en una muñeca", tamanos="(max-width: 900px) 90vw, 36vw", prioridad=true) }}
+    </figure>
+
+    <div class="nosotros__texto">
+      <p>Arzú nace de la idea de ofrecer algo diferente a la joyería tradicional. Buscamos salir de lo convencional y apostar por accesorios juveniles, llenos de color, texturas, formas y combinaciones que permitan expresar la personalidad y el estilo de cada persona.</p>
+      <p>Creemos que los accesorios son mucho más que un complemento: son una forma de expresión. Por eso, ofrecemos piezas para quienes se animan a experimentar, combinar y darle un toque diferente a lo cotidiano.</p>
+      <p>Pero Arzú también tiene una historia muy especial detrás. Cada accesorio lleva el nombre de una de las 15 mascotas que formaron parte de mi vida. Ellas son una fuente de inspiración y una parte fundamental de la identidad de este emprendimiento.</p>
+      <p class="nosotros__cierre">Arzú es color, creatividad, personalidad y, sobre todo, una pequeña parte de una historia muy grande. 💚</p>
+      <a class="boton boton--accion" href="/productos-tienda">Ver la colección</a>
+    </div>
+  </div>
+</article>
+{% endblock %}

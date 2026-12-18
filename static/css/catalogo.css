@@ -1,0 +1,224 @@
+/* =========================================================================
+   ARZÚ — CATÁLOGO Y FICHA DE PRODUCTO
+   ========================================================================= */
+
+.catalogo { padding-bottom: var(--e-9); }
+
+.catalogo__titular {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: end;
+  gap: var(--e-4) var(--e-6);
+  padding-top: calc(var(--altura-nav) + var(--e-7));
+  padding-bottom: calc(var(--altura-nav) + var(--e-3));
+}
+.catalogo__titular h1 {
+  font-size: clamp(2.4rem, 1.5rem + 2.6vw, 3.9rem);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.045em;
+}
+.catalogo__sello {
+  margin: 0;
+  width: clamp(4rem, 3.2rem + 2vw, 5.5rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  align-self: center;
+  box-shadow: 0 0 0 0.5rem var(--rosa);
+  animation: sello-gira 30s linear infinite;
+}
+.catalogo__sello img { width: 100%; height: 100%; object-fit: cover; }
+@keyframes sello-gira { to { rotate: 360deg; } }
+.catalogo__bajada { grid-column: 1 / -1; max-width: 48ch; color: var(--tinta-suave); font-size: var(--t-md); line-height: 1.45; }
+
+/* Barra de filtros: queda pegada arriba al bajar */
+.catalogo__barra {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: calc(var(--altura-nav) - 0.4rem) 0 0.7rem;
+  margin-top: calc(-1 * (var(--altura-nav) - 0.4rem));
+  background: linear-gradient(var(--crema) 82%, rgb(245 245 220 / 0));
+  pointer-events: none;
+}
+.catalogo__barra > * { pointer-events: auto; }
+/* Cuando la cabecera se esconde, la barra sube a ocupar su lugar */
+.catalogo__barra { transition: transform var(--d-lenta) var(--ease-salida); }
+body:has(.cabecera[data-oculta="true"]) .catalogo__barra { transform: translateY(calc(-1 * (var(--altura-nav) - 1rem))); }
+.catalogo__barra-interior {
+  display: grid;
+  grid-template-columns: minmax(14rem, 20rem) 1fr auto;
+  align-items: center;
+  gap: var(--e-3) var(--e-4);
+}
+
+.buscador { position: relative; }
+.buscador svg {
+  position: absolute;
+  left: 1rem; top: 50%;
+  width: 1.15rem;
+  translate: 0 -50%;
+  color: var(--cacao-suave);
+  pointer-events: none;
+}
+.buscador input {
+  width: 100%;
+  height: 2.9rem;
+  padding: 0 1rem 0 2.75rem;
+  border: 0;
+  border-radius: var(--r-pildora);
+  background: var(--crema-clara);
+  box-shadow: inset 0 0 0 1.5px rgb(51 40 31 / 0.25);
+  font-size: 1rem; /* evita el zoom automático en iOS */
+  transition: box-shadow var(--d-rapida) ease;
+}
+.buscador input::placeholder { color: var(--cacao-suave); opacity: 0.8; }
+.buscador input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--cacao-hondo), 0 0 0 4px rgb(73 185 118 / 0.35); }
+
+.catalogo__cats {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0.25rem 0.1rem;
+  mask-image: linear-gradient(90deg, #000 90%, transparent);
+}
+.catalogo__cats::-webkit-scrollbar { display: none; }
+
+.catalogo__opciones { display: flex; align-items: center; gap: var(--e-4); }
+.selector select {
+  height: 2.6rem;
+  padding: 0 2.2rem 0 1rem;
+  border: 0;
+  border-radius: var(--r-pildora);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2333281f' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") right 0.9rem center / 0.7rem no-repeat,
+    var(--crema-clara);
+  box-shadow: inset 0 0 0 1.5px rgb(51 40 31 / 0.25);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  appearance: none;
+  cursor: pointer;
+}
+.interruptor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  min-height: 2.6rem;
+}
+.interruptor input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.interruptor__pista {
+  position: relative;
+  width: 2.6rem; height: 1.5rem;
+  border-radius: var(--r-pildora);
+  background: rgb(51 40 31 / 0.2);
+  transition: background var(--d-media) ease;
+}
+.interruptor__pista::after {
+  content: "";
+  position: absolute;
+  top: 0.18rem; left: 0.18rem;
+  width: 1.14rem; height: 1.14rem;
+  border-radius: 50%;
+  background: var(--crema-clara);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: transform var(--d-media) var(--ease-resorte);
+}
+.interruptor input:checked + .interruptor__pista { background: var(--verde); }
+.interruptor input:checked + .interruptor__pista::after { transform: translateX(1.1rem); }
+.interruptor input:focus-visible + .interruptor__pista { outline: 3px solid var(--foco); outline-offset: 3px; }
+
+.catalogo__estado {
+  min-height: 1.6rem;
+  margin: var(--e-4) 0 var(--e-5);
+  font-family: var(--f-mano);
+  font-size: var(--t-md);
+  color: var(--rosa-hondo);
+}
+
+/* Rejilla con ritmo: la primera pieza ocupa más espacio */
+.catalogo__rejilla {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--e-7) var(--e-5);
+  align-items: start;
+}
+.pieza--destacada { grid-column: span 2; grid-row: span 2; }
+.pieza--destacada .pieza__foto { aspect-ratio: 1 / 1.08; border-radius: var(--r-nube); }
+.pieza--destacada .pieza__nombre { font-size: var(--t-lg); }
+.catalogo__rejilla .pieza:nth-child(4n + 3):not(.pieza--destacada) .pieza__foto { border-radius: 999px; aspect-ratio: 4 / 5.4; }
+.catalogo__rejilla .pieza:nth-child(5n + 2) .pieza__foto { background: var(--verde-claro); }
+.catalogo__rejilla .pieza:nth-child(5n + 4) .pieza__foto { background: var(--miel-claro); }
+
+/* Entrada escalonada de las piezas al filtrar */
+@media (prefers-reduced-motion: no-preference) {
+  .catalogo__rejilla--entra .pieza {
+    animation: pieza-entra 650ms var(--ease-salida) both;
+    animation-delay: calc(var(--i, 0) * 55ms);
+  }
+}
+@keyframes pieza-entra {
+  from { opacity: 0; transform: translateY(1.4rem) scale(0.97); }
+}
+
+.pieza-esqueleto { display: grid; gap: 0.6rem; }
+.pieza-esqueleto .esqueleto:first-child { aspect-ratio: 4 / 5; border-radius: var(--r-arco); }
+.pieza-esqueleto .esqueleto:nth-child(2) { height: 1.3rem; width: 70%; }
+.pieza-esqueleto .esqueleto:nth-child(3) { height: 1rem; width: 40%; }
+
+.catalogo__vacio {
+  grid-column: 1 / -1;
+  display: grid;
+  justify-items: start;
+  gap: var(--e-3);
+  max-width: 36rem;
+  padding: var(--e-7) var(--e-6);
+  border-radius: 2rem;
+  background: var(--rosa-claro);
+}
+.catalogo__vacio--error { background: var(--miel-claro); }
+.catalogo__vacio-titulo { font-family: var(--f-titulo); font-size: var(--t-lg); font-weight: 600; line-height: 1.1; }
+.catalogo__vacio .boton { margin-top: var(--e-3); }
+
+.catalogo__lista-simple { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--e-5); }
+
+/* ---------------------------- Responsive ---------------------------- */
+@media (max-width: 1100px) {
+  .catalogo__barra-interior { grid-template-columns: 1fr auto; }
+  .catalogo__cats { grid-column: 1 / -1; grid-row: 2; }
+  .catalogo__rejilla { grid-template-columns: repeat(3, 1fr); }
+}
+
+@media (max-width: 760px) {
+  .catalogo__barra-interior { grid-template-columns: 1fr; }
+  .catalogo__cats { grid-row: auto; margin-inline: calc(-1 * var(--margen)); padding-inline: var(--margen); }
+  .catalogo__opciones { justify-content: space-between; gap: var(--e-3); min-width: 0; }
+  .selector { flex: 1 1 auto; min-width: 0; }
+  .selector select { width: 100%; text-overflow: ellipsis; }
+  .catalogo__barra-interior > * { min-width: 0; }
+  .catalogo__rejilla { grid-template-columns: repeat(2, 1fr); gap: var(--e-6) var(--e-3); }
+  .catalogo__rejilla .pieza__info { grid-template-columns: 1fr; }
+  .pieza--destacada { grid-row: auto; }
+}
+
+@media (max-width: 480px) {
+  .catalogo__titular { grid-template-columns: minmax(0, 1fr) auto; }
+  .catalogo__titular h1 { font-size: clamp(2.4rem, 11vw, 3.2rem); }
+  .catalogo__sello { width: 4.5rem; justify-self: end; }
+}
+
+@media (max-width: 380px) {
+  .catalogo__rejilla { gap: var(--e-5) 0.6rem; }
+  .pieza__nombre { font-size: 1.05rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catalogo__sello { animation: none; }
+}

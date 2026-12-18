@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "contenido/marca.html" as marca %}
+{% import "partials/macros.html" as m %}
+
+{% block titulo %}La colección · Arzú{% endblock %}
+{% block descripcion %}Aros tejidos, pulseras de cristal, collares, anillos y tobilleras de Arzú. Buscá por color, categoría y precio.{% endblock %}
+
+{% block estilos %}
+<link rel="stylesheet" href="/static/css/catalogo.css">
+<link rel="stylesheet" href="/static/css/detalle.css">
+{% endblock %}
+
+{% block contenido %}
+<section class="catalogo" aria-labelledby="titulo-catalogo">
+  <header class="envoltura catalogo__titular">
+    <h1 id="titulo-catalogo">La colección</h1>
+    <figure class="catalogo__sello" aria-hidden="true">
+      {{ m.foto("aros-tejidos-celestes", "", tamanos="180px") }}
+    </figure>
+    <p class="catalogo__bajada">Todo lo que está en la vitrina de Arzú. Filtrá por categoría, buscá un color o tocá una pieza para ver el detalle.</p>
+  </header>
+
+  <div class="catalogo__barra" data-barra>
+    <div class="envoltura catalogo__barra-interior">
+      <div class="buscador">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <label class="solo-lectores" for="buscar">Buscar en la colección</label>
+        <input id="buscar" type="search" placeholder="Buscar: perlas, rosa, aros…" autocomplete="off" enterkeyhint="search" data-buscar>
+      </div>
+      <div class="catalogo__cats" role="group" aria-label="Filtrar por categoría" data-cats></div>
+      <div class="catalogo__opciones">
+        <label class="selector">
+          <span class="solo-lectores">Ordenar</span>
+          <select data-orden>
+            <option value="">Orden: destacados</option>
+            <option value="precio-asc">Precio: de menor a mayor</option>
+            <option value="precio-desc">Precio: de mayor a menor</option>
+            <option value="nombre">Nombre: A a Z</option>
+          </select>
+        </label>
+        <label class="interruptor">
+          <input type="checkbox" data-solo-stock>
+          <span class="interruptor__pista" aria-hidden="true"></span>
+          Sólo con stock
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="envoltura">
+    <p class="catalogo__estado" data-estado aria-live="polite"></p>
+    <div class="catalogo__rejilla" data-rejilla aria-busy="true">
+      {% for i in range(6) %}
+      <div class="pieza-esqueleto" aria-hidden="true"><div class="esqueleto"></div><div class="esqueleto"></div><div class="esqueleto"></div></div>
+      {% endfor %}
+    </div>
+    <noscript>
+      <div class="catalogo__lista-simple">
+        {% for p in productos %}{{ m.pieza(p) }}{% else %}<p>No hay productos para mostrar.</p>{% endfor %}
+      </div>
+    </noscript>
+  </div>
+</section>
+
+{% include "partials/detalle.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/catalogo.js"></script>
+{% endblock %}

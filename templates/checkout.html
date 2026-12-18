@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% import "contenido/marca.html" as marca %}
+{% import "partials/macros.html" as m %}
+
+{% block titulo %}Finalizar compra · Arzú{% endblock %}
+{% block descripcion %}Completá tus datos, elegí la entrega y confirmá tu pedido de Arzú.{% endblock %}
+
+{% block estilos %}
+<link rel="stylesheet" href="/static/css/carrito.css">
+<link rel="stylesheet" href="/static/css/checkout.css">
+{% endblock %}
+
+{% set reserva_texto = (reserva_minutos // 60) ~ " horas" if reserva_minutos >= 120 and reserva_minutos % 60 == 0 else reserva_minutos ~ " minutos" %}
+
+{% block contenido %}
+<section class="pago envoltura" aria-labelledby="titulo-pago" data-checkout>
+  <header class="pago__titular">
+    <a class="pago__volver enlace-subrayado" href="/carrito">Volver al carrito</a>
+    <h1 id="titulo-pago">Finalizar compra</h1>
+    <p class="nota-mano pago__nota">sin crear cuenta</p>
+  </header>
+
+  <div class="pago__cuerpo" data-cuerpo hidden>
+    {# ---------------- Resumen (a la derecha; arriba y plegable en el celular) ---------------- #}
+    <details class="resumen pago__resumen" data-resumen open>
+      <summary class="pago__resumen-cabeza">
+        <span class="resumen__titulo">Tu pedido</span>
+        <span class="pago__resumen-plegado"><span data-resumen-cuenta></span> · <strong data-resumen-total-corto></strong></span>
+        <svg class="pago__resumen-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </summary>
+      <ul class="linea-lista" role="list" data-lineas aria-live="polite"></ul>
+      <a class="pago__editar" href="/carrito">Editar carrito</a>
+      <dl class="resumen__filas">
+        <div><dt>Productos</dt><dd data-subtotal>—</dd></div>
+        <div><dt>Envío</dt><dd data-envio>Elegí la entrega</dd></div>
+        <div class="resumen__total"><dt>Total</dt><dd class="precio" data-total>—</dd></div>
+      </dl>
+      <p class="pago__envio-nota" data-envio-nota hidden></p>
+      <div class="pago__problemas" data-problemas role="alert" hidden></div>
+    </details>
+
+    {# ---------------- Formulario ---------------- #}
+    <form class="pago__form" data-form novalidate>
+      <fieldset class="paso">
+        <legend class="paso__titulo"><span class="paso__num" aria-hidden="true">1</span>Tus datos</legend>
+        <p class="paso__bajada">Los necesitamos para contactarte por tu pedido y preparar la entrega.</p>
+        <div class="paso__grilla">
+          <div class="dato dato--ancho">
+            <label for="nombre">Nombre y apellido</label>
+            <input id="nombre" name="nombre" autocomplete="name" required maxlength="100" aria-describedby="nombre-error">
+            <p class="dato__error" id="nombre-error"></p>
+          </div>
+          <div class="dato">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" inputmode="email" autocomplete="email" required maxlength="120" spellcheck="false" aria-describedby="email-error">
+            <p class="dato__error" id="email-error"></p>
+          </div>
+          <div class="dato">
+            <label for="telefono">Teléfono o WhatsApp</label>
+            <input id="telefono" name="telefono" type="tel" inputmode="tel" autocomplete="tel" required maxlength="30" placeholder="351 234 5678" aria-describedby="telefono-error">
+            <p class="dato__error" id="telefono-error"></p>
+          </div>
+          <div class="dato">
+            <label for="dni">DNI</label>
+            <input id="dni" name="dni" inputmode="numeric" autocomplete="off" required maxlength="12" placeholder="Sin puntos" aria-describedby="dni-error">
+            <p class="dato__error" id="dni-error"></p>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="paso" aria-describedby="metodo-error">
+        <legend class="paso__titulo"><span class="paso__num" aria-hidden="true">2</span>Entrega</legend>
+        <div class="metodos" data-metodos>
+          <label class="metodo">
+            <input type="radio" name="metodo" value="andreani_domicilio" required>
+            <span class="metodo__caja">
+              <span class="metodo__nombre">Andreani a domicilio</span>
+              <span class="metodo__texto">Te lo llevan a tu casa, en cualquier lugar del país.</span>
+              <span class="metodo__costo">Costo a confirmar</span>
+            </span>
+          </label>
+          <label class="metodo">
+            <input type="radio" name="metodo" value="andreani_sucursal">
+            <span class="metodo__caja">
+              <span class="metodo__nombre">Andreani a sucursal</span>
+              <span class="metodo__texto">Lo retirás en una sucursal cerca tuyo.</span>
+              <span class="metodo__costo">Costo a confirmar</span>
+            </span>
+          </label>
+          <label class="metodo">
+            <input type="radio" name="metodo" value="retiro">
+            <span class="metodo__caja">
+              <span class="metodo__nombre">Retiro en Nueva Córdoba</span>
+              <span class="metodo__texto">Coordinamos con vos el día y el horario.</span>
+              <span class="metodo__costo metodo__costo--gratis">Sin costo</span>
+            </span>
+          </label>
+        </div>
+        <p class="dato__error" id="metodo-error" data-error-metodo></p>
+
+        {# Zona: domicilio y sucursal #}
+        <div class="entrega" data-zona hidden>
+          <div class="paso__grilla">
+            <div class="dato">
+              <label for="codigo_postal">Código postal</label>
+              <input id="codigo_postal" name="codigo_postal" autocomplete="postal-code" maxlength="10" placeholder="5000" aria-describedby="codigo_postal-error">
+              <p class="dato__error" id="codigo_postal-error"></p>
+            </div>
+            <div class="dato">
+              <label for="provincia">Provincia</label>
+              <select id="provincia" name="provincia" autocomplete="address-level1" aria-describedby="provincia-error">
+                <option value="">Elegí tu provincia</option>
+                {% for p in provincias %}<option>{{ p }}</option>{% endfor %}
+              </select>
+              <p class="dato__error" id="provincia-error"></p>
+            </div>
+            <div class="dato dato--ancho">
+              <label for="localidad">Localidad</label>
+              <input id="localidad" name="localidad" autocomplete="address-level2" maxlength="80" aria-describedby="localidad-error">
+              <p class="dato__error" id="localidad-error"></p>
+            </div>
+          </div>
+        </div>
+
+        {# Sólo domicilio #}
+        <div class="entrega" data-domicilio hidden>
+          <div class="paso__grilla paso__grilla--calle">
+            <div class="dato dato--calle">
+              <label for="calle">Calle</label>
+              <input id="calle" name="calle" autocomplete="address-line1" maxlength="100" aria-describedby="calle-error">
+              <p class="dato__error" id="calle-error"></p>
+            </div>
+            <div class="dato">
+              <label for="numero">Número</label>
+              <input id="numero" name="numero" inputmode="text" maxlength="10" placeholder="1234 o S/N" aria-describedby="numero-error">
+              <p class="dato__error" id="numero-error"></p>
+            </div>
+            <div class="dato">
+              <label for="piso">Piso <span class="dato__opcional">(opcional)</span></label>
+              <input id="piso" name="piso" maxlength="10">
+            </div>
+            <div class="dato">
+              <label for="departamento">Depto. <span class="dato__opcional">(opcional)</span></label>
+              <input id="departamento" name="departamento" maxlength="10">
+            </div>
+            <div class="dato dato--ancho">
+              <label for="referencias">Indicaciones para el envío <span class="dato__opcional">(opcional)</span></label>
+              <input id="referencias" name="referencias" maxlength="200" placeholder="Entre calles, timbre, horario en que hay alguien">
+            </div>
+          </div>
+        </div>
+
+        {# Sólo sucursal: la lista real de Andreani se conecta en la etapa 3 #}
+        <div class="entrega aviso-entrega" data-sucursal hidden>
+          <p class="aviso-entrega__titulo">Sucursal de Andreani</p>
+          <p data-sucursal-texto>Escribí tu código postal para buscar las sucursales cercanas.</p>
+          <div class="dato" data-sucursal-elegir hidden>
+            <label for="sucursal">Elegí la sucursal</label>
+            <select id="sucursal" name="sucursal"></select>
+          </div>
+        </div>
+
+        {# Sólo retiro #}
+        <div class="entrega aviso-entrega aviso-entrega--verde" data-retiro hidden>
+          <p class="aviso-entrega__titulo">Retiro coordinado en Nueva Córdoba</p>
+          <p>No tiene costo de envío. Después de confirmar te escribimos para acordar el día, el horario y el punto exacto de retiro.</p>
+        </div>
+
+        <p class="aviso-costo" data-aviso-costo hidden>El costo de envío por Andreani todavía no se calcula en la tienda: te lo confirmamos antes del pago, junto con el total final.</p>
+      </fieldset>
+
+      <fieldset class="paso">
+        <legend class="paso__titulo"><span class="paso__num" aria-hidden="true">3</span>Revisá y confirmá</legend>
+        <div class="dato">
+          <label for="notas">¿Algo más que tengamos que saber? <span class="dato__opcional">(opcional)</span></label>
+          <textarea id="notas" name="notas" rows="3" maxlength="500" placeholder="Por ejemplo: es para regalo"></textarea>
+        </div>
+
+        <div class="confirmar">
+          <p class="confirmar__total"><span>Total</span> <strong class="precio" data-total-final>—</strong></p>
+          <p class="confirmar__envio" data-total-aclaracion></p>
+          <div class="pago__error-general" data-error-general role="alert" tabindex="-1"></div>
+          <button class="boton boton--accion boton--ancho confirmar__boton" type="submit" data-confirmar>
+            <span class="resumen__cargando" aria-hidden="true"></span>
+            <span data-confirmar-texto>Confirmar pedido</span>
+          </button>
+          <p class="confirmar__nota">Todavía no cobramos en la tienda. Al confirmar reservamos tus piezas por {{ reserva_texto }} y te contactamos para coordinar el pago ({{ marca.pagos | join(", ") | lower }}).</p>
+        </div>
+      </fieldset>
+    </form>
+  </div>
+
+  {# Carrito vacío #}
+  <div class="carrito__vacio" data-vacio hidden>
+    <figure class="carrito__vacio-foto">{{ m.foto("pulseras-bandeja", "Dos pulseras de cristal sobre una bandeja blanca en el pasto", tamanos="(max-width: 700px) 70vw, 26vw") }}</figure>
+    <div>
+      <h2>No hay nada para comprar todavía.</h2>
+      <p>Tu carrito está vacío. Elegí tus piezas en la colección y volvé por acá.</p>
+      <a class="boton boton--accion" href="/productos-tienda">Ver la colección</a>
+    </div>
+  </div>
+
+  {# Pedido confirmado #}
+  <div class="carrito__listo pago__listo" data-listo hidden tabindex="-1">
+    <div class="carrito__listo-sello" aria-hidden="true">
+      <svg viewBox="0 0 60 60"><path d="M16 31l9 9 19-20" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></svg>
+    </div>
+    <h2>¡Pedido confirmado!</h2>
+    <p class="carrito__listo-codigo">Número de pedido: <strong data-listo-codigo></strong></p>
+    <p data-listo-texto></p>
+    <ul class="pago__listo-pasos" role="list" data-listo-pasos></ul>
+    <a class="boton" href="/productos-tienda">Volver a la colección</a>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/checkout.js"></script>
+{% endblock %}

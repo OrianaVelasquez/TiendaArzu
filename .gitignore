@@ -1,0 +1,50 @@
+# Variables de entorno y credenciales
+.env
+*.env
+.env.*
+!.env.example
+crear_admin.py
+.claude/settings.local.json
+
+# Entorno virtual
+.venv/
+
+# Archivos temporales de Python
+__pycache__/
+*.py[cod]
+
+# Configuración local de VS Code
+.vscode/
+
+# Respaldos de la base (contienen datos personales de clientes)
+respaldos/
+
+# Fotos originales en alta resolución (respaldo local, no se publican)
+imagenes de accesorios/
+fotos_originales/
+*.heic
+*.HEIC
+
+# Estado local de herramientas de diseño y pruebas en navegador
+.impeccable/
+.playwright-mcp/
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+
+# Caché de herramientas
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+static/Img/
+
+# Fotos optimizadas que la tienda no usa (se conservan localmente)
+static/fotos/tejido-*
+static/fotos/aros-tejidos-fucsia-*
+static/fotos/galeria-*
+static/fotos/encaje-gargantillas-*
+static/fotos/dijes-yin-yang-*
+static/fotos/anillo-perla-mano-*
+static/fotos/pulsera-perlas-mano-*

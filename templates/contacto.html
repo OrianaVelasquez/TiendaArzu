@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% import "contenido/marca.html" as marca %}
+{% import "partials/macros.html" as m %}
+{% import "partials/redes.html" as redes %}
+
+{% block titulo %}Contacto · Arzú{% endblock %}
+{% block descripcion %}Pedí un accesorio a medida o escribinos por consultas, envíos y formas de pago de Arzú.{% endblock %}
+
+{% block estilos %}
+<link rel="stylesheet" href="/static/css/contacto.css">
+{% endblock %}
+
+{% block contenido %}
+<section class="contacto envoltura" aria-labelledby="titulo-contacto">
+  <header class="contacto__cabeza">
+    <h1 id="titulo-contacto">Hablemos</h1>
+    <p class="contacto__bajada">¿Tenés en mente un modelo, una combinación de colores o un regalo especial? Contanos tu idea y lo armamos para vos.</p>
+  </header>
+
+  <figure class="contacto__foto" data-velocidad="-0.04">
+    {{ m.foto("puesto-exhibidor", "Exhibidor de madera de Arzú lleno de aros, en una plaza", tamanos="(max-width: 900px) 80vw, 40vw", prioridad=true) }}
+    <figcaption class="nota-mano">nuestro exhibidor, al aire libre</figcaption>
+  </figure>
+
+  <div class="contacto__lado" id="a-medida">
+    {#
+      Formulario de accesorios a medida. NO hay un endpoint en el backend para
+      recibir consultas: el envío usa un canal configurado en contenido/marca.html
+      - `whatsapp`: abre WhatsApp con la consulta escrita, lista para enviar.
+      - `correo_consultas`: abre el correo de la persona con la consulta escrita.
+      Sin ninguno de los dos, el formulario valida pero avisa que el envío todavía
+      no está disponible (nunca muestra un "enviado" falso).
+    #}
+    <form class="medida" data-form-medida novalidate
+          data-whatsapp="{{ marca.whatsapp }}" data-correo="{{ marca.correo_consultas }}"
+          aria-labelledby="titulo-medida">
+      <h2 id="titulo-medida" class="medida__titulo">Pedí tu accesorio a medida</h2>
+
+      <div class="medida__campo">
+        <label for="m-nombre">Nombre</label>
+        <input id="m-nombre" name="nombre" type="text" autocomplete="name" required maxlength="80" aria-describedby="m-nombre-error">
+        <p class="medida__error" id="m-nombre-error"></p>
+      </div>
+
+      <fieldset class="medida__campo">
+        <legend>¿Cómo te contactamos?</legend>
+        <div class="medida__opciones">
+          <label class="chip"><input type="radio" name="medio" value="whatsapp" checked><span>WhatsApp</span></label>
+          <label class="chip"><input type="radio" name="medio" value="correo"><span>Correo electrónico</span></label>
+        </div>
+      </fieldset>
+
+      <div class="medida__campo">
+        <label for="m-contacto" data-etiqueta-contacto>Tu número de WhatsApp</label>
+        <input id="m-contacto" name="contacto" type="tel" inputmode="tel" autocomplete="tel" required placeholder="11 2345 6789" aria-describedby="m-contacto-error">
+        <p class="medida__error" id="m-contacto-error"></p>
+      </div>
+
+      <fieldset class="medida__campo" aria-describedby="m-tipo-error">
+        <legend>¿Qué accesorio querés?</legend>
+        <div class="medida__opciones">
+          {% for t in ["Aros", "Pulsera", "Collar", "Otro"] %}
+          <label class="chip"><input type="radio" name="tipo" value="{{ t }}"{% if loop.first %} required{% endif %}><span>{{ t }}</span></label>
+          {% endfor %}
+        </div>
+        <p class="medida__error" id="m-tipo-error"></p>
+      </fieldset>
+
+      <div class="medida__campo" data-campo-otro hidden>
+        <label for="m-otro">¿Qué tipo de accesorio?</label>
+        <input id="m-otro" name="otro" type="text" maxlength="60" placeholder="Por ejemplo: tobillera, anillo, llavero" aria-describedby="m-otro-error">
+        <p class="medida__error" id="m-otro-error"></p>
+      </div>
+
+      <div class="medida__campo">
+        <label for="m-idea">Contanos tu idea</label>
+        <textarea id="m-idea" name="idea" rows="3" required minlength="10" maxlength="800" placeholder="El modelo, el largo, si es para regalo…" aria-describedby="m-idea-error"></textarea>
+        <p class="medida__error" id="m-idea-error"></p>
+      </div>
+
+      <div class="medida__campo">
+        <label for="m-colores">Colores que te gustan <span class="medida__opcional">(opcional)</span></label>
+        <input id="m-colores" name="colores" type="text" maxlength="120" placeholder="Por ejemplo: verde agua y dorado">
+      </div>
+
+      <div class="medida__campo">
+        <label for="m-extra">Algo más que quieras contarnos <span class="medida__opcional">(opcional)</span></label>
+        <textarea id="m-extra" name="extra" rows="2" maxlength="500" placeholder="Fecha en que lo necesitás, medidas, zona de entrega…"></textarea>
+      </div>
+
+      <button class="boton boton--verde medida__enviar" type="submit">Consultar por mi accesorio</button>
+      <p class="medida__estado" data-estado-medida role="status" aria-live="polite"></p>
+    </form>
+
+    <div class="contacto__redes">
+      <p>Seguinos en redes</p>
+      {{ redes.iconos(marca.redes, "redes--contacto") }}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/contacto.js"></script>
+{% endblock %}

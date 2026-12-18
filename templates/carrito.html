@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% import "contenido/marca.html" as marca %}
+{% import "partials/macros.html" as m %}
+
+{% block titulo %}Tu carrito · Arzú{% endblock %}
+{% block descripcion %}Revisá tu pedido de Arzú y envialo.{% endblock %}
+
+{% block estilos %}
+<link rel="stylesheet" href="/static/css/carrito.css">
+{% endblock %}
+
+{% block contenido %}
+<section class="carrito envoltura" aria-labelledby="titulo-carrito" data-carrito>
+  <header class="carrito__titular">
+    <h1 id="titulo-carrito">Tu carrito</h1>
+    <p class="nota-mano carrito__cuenta" data-cuenta aria-live="polite"></p>
+  </header>
+
+  {# Carrito con productos #}
+  <div class="carrito__cuerpo" data-cuerpo hidden>
+    <div class="carrito__lista-caja">
+      <p class="carrito__aviso" data-aviso-lista role="status"></p>
+      <ul class="carrito__lista" role="list" data-lista></ul>
+      <a class="enlace-subrayado carrito__seguir" href="/productos-tienda">Seguir mirando la colección</a>
+    </div>
+
+    <aside class="resumen" aria-labelledby="titulo-resumen">
+      <h2 id="titulo-resumen" class="resumen__titulo">Resumen</h2>
+      <dl class="resumen__filas">
+        <div><dt>Subtotal</dt><dd data-subtotal>$ 0</dd></div>
+        <div><dt>Envío</dt><dd>Se elige en el siguiente paso</dd></div>
+        <div class="resumen__total"><dt>Total</dt><dd class="precio" data-total>$ 0</dd></div>
+      </dl>
+      <p class="resumen__nota">Comprás sin crear una cuenta. En el siguiente paso completás tus datos y elegís la entrega: Andreani a domicilio, Andreani a sucursal o retiro en Nueva Córdoba.</p>
+
+      <a class="boton boton--accion boton--ancho resumen__enviar" href="/checkout" data-continuar>Continuar con la compra</a>
+      <p class="resumen__error" data-error-envio role="alert"></p>
+    </aside>
+  </div>
+
+  {# Carrito vacío #}
+  <div class="carrito__vacio" data-carrito-vacio hidden>
+    <figure class="carrito__vacio-foto">{{ m.foto("pulseras-bandeja", "Dos pulseras de cristal sobre una bandeja blanca en el pasto", tamanos="(max-width: 700px) 70vw, 26vw") }}</figure>
+    <div>
+      <h2>Tu carrito está vacío.</h2>
+      <p>Elegí tus próximos favoritos en la colección y volvé por acá para finalizar la compra.</p>
+      <a class="boton boton--accion" href="/productos-tienda">Ver la colección</a>
+    </div>
+  </div>
+
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/carrito.js"></script>
+{% endblock %}

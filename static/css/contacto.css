@@ -1,0 +1,154 @@
+/* =========================================================================
+   ARZÚ — CONTACTO
+   Foto del exhibidor y formulario de accesorios a medida, lado a lado.
+   ========================================================================= */
+
+.contacto {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "cabeza cabeza"
+    "foto   lado";
+  align-items: start;
+  gap: var(--e-6) clamp(2rem, 5vw, 4.5rem);
+  padding: calc(var(--altura-nav) + var(--e-6)) 0 var(--e-8);
+}
+.contacto__cabeza { grid-area: cabeza; max-width: 44rem; }
+.contacto h1 {
+  font-size: clamp(2.6rem, 1.7rem + 3vw, 4.4rem);
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+}
+.contacto__bajada { max-width: 46ch; margin-top: var(--e-3); font-size: var(--t-md); line-height: 1.45; color: var(--tinta-suave); }
+
+/* Foto: misma altura visual que el formulario, en arco */
+.contacto__foto {
+  grid-area: foto;
+  position: sticky;
+  top: calc(var(--altura-nav) + var(--e-4));
+  margin: 0;
+  transform: translateY(var(--desplazo, 0));
+}
+.contacto__foto img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  border-radius: var(--r-arco);
+  box-shadow: var(--sombra-foto);
+}
+.contacto__foto figcaption {
+  position: absolute;
+  left: -1.5rem;
+  bottom: 2rem;
+  padding: 0.5rem 1rem;
+  border-radius: var(--r-pildora);
+  background: var(--rosa);
+  color: var(--cacao-hondo);
+  font-size: 1.3rem;
+  rotate: -6deg;
+}
+
+.contacto__lado { grid-area: lado; display: grid; gap: var(--e-5); scroll-margin-top: calc(var(--altura-nav) + var(--e-4)); }
+
+/* --- Formulario: hoja crema clara, como la ficha de producto ------------- */
+.medida {
+  display: grid;
+  gap: var(--e-4);
+  padding: clamp(1.25rem, 1rem + 1.5vw, 2.25rem);
+  border-radius: 1.6rem;
+  background: var(--crema-clara);
+  box-shadow: inset 0 0 0 1.5px rgb(51 40 31 / 0.1), 0 1.6rem 2.6rem -2rem rgb(51 40 31 / 0.35);
+}
+.medida__titulo {
+  font-size: var(--t-lg);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--verde-tinta);
+}
+.medida__campo { display: grid; gap: 0.35rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.medida__campo[hidden] { display: none; }
+.medida__campo > label,
+.medida__campo > legend { padding: 0; margin-bottom: 0.1rem; font-size: var(--t-sm); font-weight: 600; }
+.medida__opcional { font-weight: 400; color: var(--tinta-suave); }
+
+.medida input[type="text"],
+.medida input[type="tel"],
+.medida input[type="email"],
+.medida textarea {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.7rem 1rem;
+  border: 0;
+  border-radius: 0.9rem;
+  background: var(--crema);
+  color: var(--tinta);
+  font: inherit;
+  font-size: max(16px, var(--t-sm));
+  box-shadow: inset 0 0 0 1.5px rgb(51 40 31 / 0.2);
+  transition: box-shadow var(--d-rapida) ease, background var(--d-rapida) ease;
+}
+.medida textarea { resize: vertical; line-height: 1.45; }
+.medida ::placeholder { color: rgb(109 90 78 / 0.75); }
+.medida input:focus,
+.medida textarea:focus { outline: none; background: #fff; box-shadow: inset 0 0 0 2px var(--verde-hondo); }
+.medida [aria-invalid="true"] { box-shadow: inset 0 0 0 2px var(--rosa-hondo); }
+.medida__error { font-size: var(--t-sm); font-weight: 600; color: var(--rosa-hondo); }
+.medida__error:empty { display: none; }
+
+/* Opciones como cuentas/pastillas: radio real, visible para teclado */
+.medida__opciones { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.chip { position: relative; }
+.chip input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.chip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.6rem;
+  padding: 0.4rem 1rem;
+  border-radius: var(--r-pildora);
+  background: var(--crema);
+  box-shadow: inset 0 0 0 1.5px rgb(51 40 31 / 0.22);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  transition: background var(--d-rapida) ease, box-shadow var(--d-rapida) ease, color var(--d-rapida) ease;
+}
+.chip span::before {
+  content: "";
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  transition: background var(--d-rapida) ease;
+}
+.chip input:checked + span { background: var(--verde-claro); box-shadow: inset 0 0 0 2px var(--verde-hondo); color: var(--verde-tinta); }
+.chip input:checked + span::before { background: currentColor; }
+.chip input:focus-visible + span { outline: 3px solid var(--foco); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .chip:hover span { box-shadow: inset 0 0 0 1.5px var(--verde-hondo); }
+}
+
+.medida__enviar { justify-self: start; margin-top: var(--e-2); }
+.medida__estado { font-size: var(--t-sm); font-weight: 600; }
+.medida__estado:empty { display: none; }
+.medida__estado[data-tipo="ok"] { color: var(--verde-hondo); }
+.medida__estado[data-tipo="aviso"] { color: var(--rosa-hondo); }
+
+/* Redes: mismo componente que el pie */
+.contacto__redes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e-3); color: var(--verde-tinta); }
+.contacto__redes p { font-weight: 600; }
+
+@media (max-width: 900px) {
+  .contacto {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "cabeza" "foto" "lado";
+  }
+  .contacto__foto { position: relative; top: auto; width: min(78%, 22rem); justify-self: center; }
+  .contacto__foto figcaption { left: -1rem; font-size: 1.15rem; }
+}
+
+@media (max-width: 420px) {
+  .medida__enviar { justify-self: stretch; }
+  .contacto__redes { justify-content: flex-start; }
+}
