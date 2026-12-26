@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block titulo %}Imágenes{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/imagenes.js"></script>{% endblock %}
+{% block contenido %}
+{% set papelera = r.estado == "papelera" %}
+{% set base_q = "&q=" ~ r.q | urlencode if r.q else "" %}
+
+<header class="titular">
+  <h1 class="titular__titulo">Imágenes</h1>
+  <p class="titular__bajada">Todas las fotos de la tienda en un solo lugar. Al subirlas se les borran los datos de ubicación y del celular, y se preparan en tres tamaños para que carguen rápido.</p>
+</header>
+
+{# ------------------------------------------------------------ Subir #}
+{% if not papelera %}
+<section class="subir" aria-labelledby="titulo-subir" data-subir data-lote="{{ lote }}" data-max-mb="{{ max_mb }}">
+  <h2 class="sr" id="titulo-subir">Subir fotos</h2>
+  {% if disponible %}
+  <div class="subir__bandeja" data-bandeja>
+    <p class="subir__mano nota-mano" aria-hidden="true">soltá las fotos acá</p>
+    <label class="boton boton--accion subir__elegir">
+      Elegir fotos
+      <input class="subir__archivo" type="file" multiple data-archivos
+             accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif">
+    </label>
+    <p class="subir__ayuda">Hasta {{ lote }} fotos por vez, de hasta {{ max_mb }} MB cada una: JPG, PNG, WebP o HEIC (las del iPhone).</p>
+  </div>
+  <ol class="subidas" role="list" data-subidas aria-live="polite"></ol>
+  <div class="subidas__pie" data-subidas-pie hidden>
+    <p class="subidas__resumen" data-subidas-resumen></p>
+    <button class="boton boton--borde boton--chico" type="button" data-recargar>Ver la biblioteca actualizada</button>
+  </div>
+  {% else %}
+  <div class="sin-almacenamiento" role="status">
+    <p class="sin-almacenamiento__titulo">Por ahora no se pueden subir fotos.</p>
+    <p class="sin-almacenamiento__texto">{{ motivo }}</p>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{# ---------------------------------------------- Buscar y pestañas #}
+<form class="buscador buscador--fotos" method="get" action="/admin/imagenes" role="search" aria-label="Buscar fotos">
+  <input type="hidden" name="estado" value="{{ r.estado }}">
+  <div class="campo">
+    <label class="campo__etiqueta" for="q">Buscar por nombre o descripción</label>
+    <input class="campo__control" id="q" name="q" type="search" autocomplete="off" maxlength="60"
+           value="{{ r.q }}" placeholder="Por ejemplo: aros celestes">
+  </div>
+  <div class="buscador__botones">
+    <button class="boton boton--borde" type="submit">Buscar</button>
+    {% if r.q %}<a class="boton boton--borde" href="/admin/imagenes?estado={{ r.estado }}">Limpiar</a>{% endif %}
+  </div>
+</form>
+
+<nav class="pestanas" aria-label="Fotos activas o en la papelera">
+  <ul class="pestanas__lista" role="list">
+    {% for clave, nombre in (("activo", "Biblioteca"), ("papelera", "Papelera")) %}
+    {% set n = conteos[clave] %}
+    <li>
+      <a class="pestana {% if r.estado == clave %}es-actual{% endif %} {% if not n %}esta-vacia{% endif %}"
+         href="/admin/imagenes?estado={{ clave }}{{ base_q }}" {% if r.estado == clave %}aria-current="page"{% endif %}>
+        {{ nombre }} <span class="pestana__n">{{ n }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</nav>
+
+{% if papelera %}
+<div class="papelera-nota">
+  <p>Las fotos de la papelera no se ven en la tienda y se borran del todo a los {{ dias }} días. Hasta entonces podés restaurarlas.</p>
+  {% if puede_eliminar and conteos.papelera %}
+  <button class="boton boton--peligro boton--chico" type="button" data-vaciar data-cantidad="{{ conteos.papelera }}">Vaciar la papelera</button>
+  {% endif %}
+</div>
+{% endif %}
+
+{# ------------------------------------------------------- Biblioteca #}
+{% if r.medios %}
+<p class="resultado">{{ r.total }} {{ "foto" if r.total == 1 else "fotos" }}{% if r.q %} con «{{ r.q }}»{% endif %}.
+  {% if papelera %}Las que se borran antes, primero.{% else %}Las más nuevas primero.{% endif %}</p>
+<ul class="biblioteca {% if papelera %}biblioteca--papelera{% endif %}" role="list">
+  {% for m in r.medios %}
+  <li class="foto">
+    <a class="foto__enlace" href="/admin/imagenes/{{ m.id }}">
+      <span class="foto__marco">
+        {% if m.vista %}<img class="foto__img" src="{{ m.vista }}" alt="" width="{{ m.tamanos[0].ancho }}" height="{{ m.tamanos[0].alto }}" loading="lazy" decoding="async">{% endif %}
+      </span>
+      <span class="foto__nombre">{{ m.nombre }}</span>
+    </a>
+    <span class="foto__dato">
+      {% if papelera %}Se borra el {{ m.se_borra | fecha_corta }}
+      {% else %}{{ m.ancho }} × {{ m.alto }} px{% if not m.alt %}<span class="foto__falta">sin descripción</span>{% endif %}{% endif %}
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+
+{% if r.paginas > 1 %}
+<nav class="paginas" aria-label="Páginas">
+  {% if r.pagina > 1 %}
+  <a class="boton boton--borde boton--chico" href="/admin/imagenes?estado={{ r.estado }}{{ base_q }}&pagina={{ r.pagina - 1 }}" rel="prev">Anterior</a>
+  {% endif %}
+  <span class="paginas__texto">Página {{ r.pagina }} de {{ r.paginas }}</span>
+  {% if r.pagina < r.paginas %}
+  <a class="boton boton--borde boton--chico" href="/admin/imagenes?estado={{ r.estado }}{{ base_q }}&pagina={{ r.pagina + 1 }}" rel="next">Siguiente</a>
+  {% endif %}
+</nav>
+{% endif %}
+
+{% else %}
+<div class="vacio-grande">
+  {% if r.q %}
+  <p class="vacio-grande__titulo">No hay fotos con «{{ r.q }}».</p>
+  <p class="vacio"><a href="/admin/imagenes?estado={{ r.estado }}">Ver todas</a></p>
+  {% elif papelera %}
+  <p class="vacio-grande__titulo">La papelera está vacía.</p>
+  {% else %}
+  <p class="vacio-grande__titulo">Todavía no hay fotos en la biblioteca.</p>
+  <p class="vacio">{% if disponible %}Subí la primera desde «Elegir fotos», o arrastrala a la bandeja.{% else %}Vas a poder subirlas cuando el almacenamiento esté conectado.{% endif %}</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if papelera and puede_eliminar %}
+<dialog class="dialogo" data-dialogo-vaciar aria-labelledby="titulo-vaciar">
+  <form class="dialogo__cuerpo" method="dialog" novalidate>
+    <h2 class="dialogo__titulo" id="titulo-vaciar">Vaciar la papelera</h2>
+    <p class="dialogo__texto">Se borran del todo las {{ conteos.papelera }} fotos de la papelera, con todos sus tamaños y su copia maestra. No se puede deshacer. Las que se estén usando en la tienda quedan en la papelera.</p>
+    <p class="formulario__error" data-vaciar-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-dialogo-volver>Volver</button>
+      <button class="boton boton--peligro-lleno" type="submit" data-vaciar-confirmar>Borrar del todo</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}

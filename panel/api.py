@@ -2,14 +2,18 @@
 modifica algo exige además el token CSRF y el mismo origen."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
+from urllib.parse import unquote
+
 import config
+from models.medio import TextoAlternativo
 from models.pedido import CambioEstadoPanel, CostoEnvio, EnvioAceptado, NotaInterna
 from models.usuario import CambioPassword, Ingreso
 from panel.seguridad import (agente, borrar_cookie, destino_seguro, ip_cliente, origen_permitido,
                              poner_cookie, requiere_csrf, requiere_permiso, requiere_sesion)
-from servicios import acceso, auditoria, panel_pedidos
+from servicios import acceso, auditoria, medios, panel_pedidos
 from servicios import pedidos as servicio_pedidos
 
 router = APIRouter(prefix="/admin/api", tags=["panel"])
@@ -209,6 +213,152 @@ async def envio_aceptado(referencia: str, datos: EnvioAceptado, request: Request
         pedido["_id"], costo_visto=datos.costo_visto, usuario=sesion["usuario"]["username"],
         usuario_id=sesion["usuario"]["_id"], origen="panel", ip=ip_cliente(request), agente=agente(request))
     return _respuesta_envio(actualizado)
+
+
+# ---------------------------------------------------------------------------
+# Imágenes (etapa C). Las fotos llegan como cuerpo crudo del pedido (no como
+# formulario): así el tamaño se controla mientras llegan, y recién después de
+# comprobar sesión, CSRF, permiso y límite de subidas.
+# ---------------------------------------------------------------------------
+def _error_medio(error: Exception) -> HTTPException:
+    if isinstance(error, medios.ImagenInvalida):
+        return HTTPException(status_code=422, detail={"codigo": "imagen_invalida", "mensaje": str(error)})
+    if isinstance(error, medios.AlmacenamientoNoDisponible):
+        return HTTPException(status_code=503, detail={"codigo": "sin_almacenamiento", "mensaje": str(error)})
+    if isinstance(error, medios.MedioError):
+        return HTTPException(status_code=error.estado, detail={"codigo": error.codigo, "mensaje": error.mensaje,
+                                                                **error.extra})
+    raise error
+
+
+async def _medio(referencia: str) -> dict:
+    medio = await medios.buscar(referencia)
+    if medio is None:
+        raise HTTPException(status_code=404, detail="No encontramos esa foto.")
+    return medio
+
+
+async def _archivo(request: Request, usuario: str) -> bytes:
+    """Lee la foto con tope de tamaño, después de los controles de acceso."""
+    ok, motivo = medios.disponible()
+    if not ok:
+        raise HTTPException(status_code=503, detail={"codigo": "sin_almacenamiento", "mensaje": motivo})
+    ip = ip_cliente(request)
+    if await medios.subidas_agotadas(usuario, ip):
+        raise HTTPException(status_code=429, detail=(
+            "Subiste muchas fotos en la última hora. Esperá un rato y seguí después."))
+    await medios.contar_subida(usuario, ip)
+    limite = config.IMAGEN_MAX_MB * 1024 * 1024
+    demasiado = HTTPException(status_code=413, detail={
+        "codigo": "imagen_grande", "mensaje": f"La foto pesa más de {config.IMAGEN_MAX_MB} MB."})
+    largo = request.headers.get("content-length", "")
+    if largo.isdigit() and int(largo) > limite:
+        raise demasiado
+    partes, total = [], 0
+    async for trozo in request.stream():
+        total += len(trozo)
+        if total > limite:
+            raise demasiado
+        partes.append(trozo)
+    return b"".join(partes)
+
+
+def _nombre_archivo(request: Request) -> str | None:
+    crudo = request.headers.get("x-nombre-archivo", "")[:600]
+    try:
+        return unquote(crudo, errors="strict") or None
+    except UnicodeDecodeError:
+        return None
+
+
+@router.post("/medios", status_code=201)
+async def subir_medio(request: Request, sesion: dict = Depends(requiere_permiso("imagenes"))):
+    usuario = sesion["usuario"]
+    datos = await _archivo(request, usuario["username"])
+    try:
+        medio, nuevo = await medios.subir(datos, _nombre_archivo(request), usuario=usuario["username"],
+                                          usuario_id=usuario["_id"], ip=ip_cliente(request), agente=agente(request))
+    except (medios.ImagenInvalida, medios.AlmacenamientoNoDisponible, medios.MedioError) as error:
+        raise _error_medio(error)
+    respuesta = {"ok": True, "nuevo": nuevo, "medio": medios.publico(medio)}
+    return respuesta if nuevo else JSONResponse(jsonable_encoder(respuesta), status_code=200)
+
+
+@router.post("/medios/papelera/vaciar")
+async def vaciar_papelera(request: Request, sesion: dict = Depends(requiere_permiso("imagenes_eliminar"))):
+    usuario = sesion["usuario"]
+    try:
+        resultado = await medios.vaciar_papelera(usuario=usuario["username"], usuario_id=usuario["_id"],
+                                                 ip=ip_cliente(request), agente=agente(request))
+    except medios.MedioError as error:
+        raise _error_medio(error)
+    return {"ok": True, **resultado}
+
+
+@router.post("/medios/{referencia}/reemplazo")
+async def reemplazar_medio(referencia: str, request: Request, version: int,
+                           sesion: dict = Depends(requiere_permiso("imagenes"))):
+    medio = await _medio(referencia)
+    usuario = sesion["usuario"]
+    datos = await _archivo(request, usuario["username"])
+    try:
+        actualizado, cambio = await medios.reemplazar(
+            medio["_id"], datos, version_vista=version, usuario=usuario["username"], usuario_id=usuario["_id"],
+            ip=ip_cliente(request), agente=agente(request))
+    except (medios.ImagenInvalida, medios.AlmacenamientoNoDisponible, medios.MedioError) as error:
+        raise _error_medio(error)
+    return {"ok": True, "cambio": cambio, "medio": medios.publico(actualizado)}
+
+
+@router.post("/medios/{referencia}/alt")
+async def texto_alternativo(referencia: str, datos: TextoAlternativo, request: Request,
+                            sesion: dict = Depends(requiere_permiso("imagenes"))):
+    medio = await _medio(referencia)
+    usuario = sesion["usuario"]
+    try:
+        actualizado = await medios.cambiar_alt(medio["_id"], datos.alt, usuario=usuario["username"],
+                                               usuario_id=usuario["_id"], ip=ip_cliente(request),
+                                               agente=agente(request))
+    except medios.MedioError as error:
+        raise _error_medio(error)
+    return {"ok": True, "alt": actualizado.get("alt", "")}
+
+
+@router.post("/medios/{referencia}/papelera")
+async def medio_a_papelera(referencia: str, request: Request, sesion: dict = Depends(requiere_permiso("imagenes"))):
+    medio = await _medio(referencia)
+    usuario = sesion["usuario"]
+    try:
+        actualizado = await medios.a_papelera(medio["_id"], usuario=usuario["username"], usuario_id=usuario["_id"],
+                                              ip=ip_cliente(request), agente=agente(request))
+    except medios.MedioError as error:
+        raise _error_medio(error)
+    return {"ok": True, "medio": medios.publico(actualizado)}
+
+
+@router.post("/medios/{referencia}/restaurar")
+async def restaurar_medio(referencia: str, request: Request, sesion: dict = Depends(requiere_permiso("imagenes"))):
+    medio = await _medio(referencia)
+    usuario = sesion["usuario"]
+    try:
+        actualizado = await medios.restaurar(medio["_id"], usuario=usuario["username"], usuario_id=usuario["_id"],
+                                             ip=ip_cliente(request), agente=agente(request))
+    except medios.MedioError as error:
+        raise _error_medio(error)
+    return {"ok": True, "medio": medios.publico(actualizado)}
+
+
+@router.post("/medios/{referencia}/eliminar")
+async def eliminar_medio(referencia: str, request: Request,
+                         sesion: dict = Depends(requiere_permiso("imagenes_eliminar"))):
+    medio = await _medio(referencia)
+    usuario = sesion["usuario"]
+    try:
+        borrada = await medios.eliminar(medio["_id"], usuario=usuario["username"], usuario_id=usuario["_id"],
+                                        ip=ip_cliente(request), agente=agente(request))
+    except medios.MedioError as error:
+        raise _error_medio(error)
+    return {"ok": True, "borrada": borrada}
 
 
 @router.get("/{resto:path}", include_in_schema=False)

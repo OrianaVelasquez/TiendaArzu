@@ -10,7 +10,7 @@ from fastapi.templating import Jinja2Templates
 import config
 
 from panel.seguridad import destino_seguro, sesion_opcional
-from servicios import acceso, auditoria, panel_pedidos
+from servicios import acceso, auditoria, medios, panel_pedidos
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 plantillas = Jinja2Templates(directory="templates/admin")
@@ -58,8 +58,7 @@ NAVEGACION = [
         {"clave": "testimonios", "nombre": "Testimonios", "permiso": "contenido", "etapa": "G",
          "texto": "Vas a cargar reseñas reales de clientas, con su permiso, y elegir cuáles se muestran."},
     ]},
-    {"clave": "imagenes", "nombre": "Imágenes", "permiso": "imagenes", "etapa": "C",
-     "texto": "Vas a subir fotos desde la computadora o el celular, reemplazarlas y ver dónde se usa cada una."},
+    {"clave": "imagenes", "nombre": "Imágenes", "url": "/admin/imagenes", "permiso": "imagenes"},
     {"clave": "marca", "nombre": "Marca", "permiso": "marca", "etapa": "E",
      "texto": "Vas a cambiar el nombre, el lema, el logo, el color de acento, las redes y los datos de contacto."},
     {"clave": "actividad", "nombre": "Actividad", "url": "/admin/actividad", "permiso": "auditoria"},
@@ -180,6 +179,54 @@ async def pedido(request: Request, referencia: str):
     if encontrado is None:
         raise HTTPException(status_code=404)
     return _pagina(request, sesion, "pedido.html", "pedidos", p=panel_pedidos.detalle(encontrado))
+
+
+def _peso(valor) -> str:
+    """2377496 → 2,3 MB"""
+    if not valor:
+        return ""
+    if valor < 1024 * 1024:
+        return f"{max(1, round(valor / 1024))} KB"
+    return f"{valor / 1024 / 1024:.1f} MB".replace(".", ",")
+
+
+plantillas.env.filters["peso"] = _peso
+
+
+@router.get("/imagenes")
+async def imagenes(request: Request, estado: str | None = None, q: str | None = None, pagina: str | None = None):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    permisos = acceso.permisos_de(sesion["usuario"])
+    if "imagenes" not in permisos:
+        raise HTTPException(status_code=403)
+    resultado = await medios.listar(estado or "activo", q, int(pagina) if pagina and pagina.isdigit() else 1)
+    disponible, motivo = medios.disponible()
+    return _pagina(request, sesion, "imagenes.html", "imagenes", r=resultado, conteos=await medios.conteos(),
+                   disponible=disponible, motivo=motivo, puede_eliminar="imagenes_eliminar" in permisos,
+                   lote=config.IMAGEN_LOTE, max_mb=config.IMAGEN_MAX_MB, dias=config.PAPELERA_DIAS)
+
+
+@router.get("/imagenes/{referencia}")
+async def imagen(request: Request, referencia: str):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)        # antes de decir si la foto existe
+    permisos = acceso.permisos_de(sesion["usuario"])
+    if "imagenes" not in permisos:
+        raise HTTPException(status_code=403)
+    medio = await medios.buscar(referencia)
+    if medio is None:
+        raise HTTPException(status_code=404)
+    try:
+        usos, usos_ok = await medios.usos(medio), True
+    except medios.NoSePudoVerificar:
+        usos, usos_ok = [], False
+    disponible, motivo = medios.disponible()
+    return _pagina(request, sesion, "imagen.html", "imagenes", m=medios.publico(medio), usos=usos, usos_ok=usos_ok,
+                   disponible=disponible, motivo=motivo, puede_eliminar="imagenes_eliminar" in permisos,
+                   max_mb=config.IMAGEN_MAX_MB, dias=config.PAPELERA_DIAS)
 
 
 @router.get("/{clave}")

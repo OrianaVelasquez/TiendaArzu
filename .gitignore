@@ -48,3 +48,6 @@ static/fotos/encaje-gargantillas-*
 static/fotos/dijes-yin-yang-*
 static/fotos/anillo-perla-mano-*
 static/fotos/pulsera-perlas-mano-*
+
+# Fotos subidas en desarrollo (almacenamiento local del panel)
+media_local/

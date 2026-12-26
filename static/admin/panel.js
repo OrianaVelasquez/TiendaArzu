@@ -30,10 +30,16 @@ export function mensajeDe(cuerpo, estado) {
   return "No pudimos completar la acción. Probá de nuevo.";
 }
 
-export async function api(ruta, { metodo = "GET", datos, redirigir = true } = {}) {
+// archivo: un File o Blob que se manda tal cual (las fotos del panel); su
+// nombre viaja en la cabecera X-Nombre-Archivo.
+export async function api(ruta, { metodo = "GET", datos, archivo, redirigir = true } = {}) {
   const opciones = { method: metodo, credentials: "same-origin", headers: { Accept: "application/json" } };
   if (metodo !== "GET") opciones.headers["X-CSRF-Token"] = csrf;
-  if (datos !== undefined) {
+  if (archivo !== undefined) {
+    opciones.headers["Content-Type"] = "application/octet-stream";
+    if (archivo.name) opciones.headers["X-Nombre-Archivo"] = encodeURIComponent(archivo.name.slice(0, 150));
+    opciones.body = archivo;
+  } else if (datos !== undefined) {
     opciones.headers["Content-Type"] = "application/json";
     opciones.body = JSON.stringify(datos);
   }

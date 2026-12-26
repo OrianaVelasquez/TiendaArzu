@@ -30,6 +30,13 @@ ACCIONES = {
     "pedido_nota": "Agregó una nota interna a un pedido",
     "pedido_envio": "Cargó el costo de envío de un pedido",
     "pedido_envio_aceptado": "Registró que quien compra aceptó el costo de envío",
+    "medio_subido": "Subió una foto",
+    "medio_reemplazado": "Reemplazó una foto",
+    "medio_alt": "Cambió el texto alternativo de una foto",
+    "medio_papelera": "Mandó una foto a la papelera",
+    "medio_restaurado": "Restauró una foto de la papelera",
+    "medio_eliminado": "Borró una foto del todo",
+    "papelera_vaciada": "Vació la papelera de fotos",
 }
 
 
@@ -73,6 +80,11 @@ def _resumen(evento: dict) -> str | None:
         return f"{detalle['numero']}: envío {pesos(detalle.get('costo'))}, total {pesos(detalle.get('total'))}"
     if evento["accion"] in ("pedido_nota", "pedido_envio_aceptado") and detalle.get("numero"):
         return detalle["numero"]
+    if evento["accion"].startswith("medio_") and detalle.get("nombre"):
+        return detalle["nombre"]
+    if evento["accion"] == "papelera_vaciada":
+        n = detalle.get("borradas", 0)
+        return f"{n} {'foto borrada' if n == 1 else 'fotos borradas'}"
     return None
 
 
@@ -81,6 +93,9 @@ def _publico(evento: dict) -> dict:
     return {
         "resumen": _resumen(evento),
         "pedido": detalle.get("numero") if evento["accion"].startswith("pedido_") else None,
+        # Las fotos borradas del todo ya no tienen página
+        "medio": detalle.get("medio") if evento["accion"].startswith("medio_")
+                 and evento["accion"] != "medio_eliminado" else None,
         "fecha": evento["fecha"],
         "accion": evento["accion"],
         "texto": ACCIONES.get(evento["accion"], evento["accion"]),

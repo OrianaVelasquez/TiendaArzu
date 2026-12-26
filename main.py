@@ -7,8 +7,8 @@ from fastapi.staticfiles import StaticFiles
 
 import config
 from panel import api as panel_api, paginas as panel_paginas
-from routers import productos, auth, pedidos, paginas, checkout
-from servicios import acceso
+from routers import productos, auth, pedidos, paginas, checkout, medios as rutas_medios
+from servicios import acceso, almacenamiento, medios
 from servicios.pedidos import asegurar_indices, vencer_reservas
 
 log = logging.getLogger("arzu")
@@ -27,6 +27,20 @@ async def liberar_reservas_vencidas():
         await asyncio.sleep(config.INTERVALO_LIMPIEZA_SEGUNDOS)
 
 
+async def limpiar_papelera():
+    """Cada hora borra del todo las fotos que llevan PAPELERA_DIAS en la papelera
+    y los archivos de versiones reemplazadas hace ese tiempo."""
+    while True:
+        try:
+            if medios.disponible()[0] or await medios.hay_pendientes():
+                resultado = await medios.limpiar()
+                if any(resultado.values()):
+                    log.info("Limpieza de la papelera de fotos: %s", resultado)
+        except Exception:
+            log.exception("No se pudo limpiar la papelera de fotos")
+        await asyncio.sleep(3600)
+
+
 @asynccontextmanager
 async def ciclo_de_vida(app: FastAPI):
     try:
@@ -37,9 +51,14 @@ async def ciclo_de_vida(app: FastAPI):
         await acceso.asegurar_indices()
     except Exception:
         log.exception("No se pudieron verificar los índices del panel")
-    tarea = asyncio.create_task(liberar_reservas_vencidas())
+    try:
+        await medios.asegurar_indices()
+    except Exception:
+        log.exception("No se pudieron verificar los índices de las imágenes")
+    tareas = [asyncio.create_task(liberar_reservas_vencidas()), asyncio.create_task(limpiar_papelera())]
     yield
-    tarea.cancel()
+    for tarea in tareas:
+        tarea.cancel()
 
 
 app = FastAPI(lifespan=ciclo_de_vida)
@@ -49,17 +68,25 @@ app.include_router(productos.router)
 app.include_router(auth.router)
 app.include_router(pedidos.router)
 app.include_router(checkout.router)
+app.include_router(rutas_medios.router)
 app.include_router(panel_api.router)      # antes que las páginas: /admin/api/... no es una sección
 app.include_router(panel_paginas.router)
 
 # Cabeceras de seguridad SOLO para el panel: la tienda pública no cambia.
-CABECERAS_PANEL = {
-    "Content-Security-Policy": (
+def _csp_panel() -> str:
+    # img-src: el propio sitio, las vistas previas locales de las fotos que se
+    # están por subir (blob:) y, con R2, el dominio público de las fotos.
+    fotos = almacenamiento.actual().origen_publico()
+    return (
         "default-src 'self'; script-src 'self'; "
         "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-        "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        f"img-src 'self' data: blob:{' ' + fotos if fotos else ''}; connect-src 'self'; object-src 'none'; "
         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-    ),
+    )
+
+
+CABECERAS_PANEL = {
+    "Content-Security-Policy": _csp_panel(),
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",

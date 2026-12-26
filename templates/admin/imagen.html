@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block titulo %}{{ m.nombre }}{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/imagen.js"></script>{% endblock %}
+{% block contenido %}
+{% set papelera = m.estado == "papelera" %}
+<p class="migas"><a href="/admin/imagenes{% if papelera %}?estado=papelera{% endif %}">Volver a {% if papelera %}la papelera{% else %}Imágenes{% endif %}</a></p>
+
+<header class="titular">
+  <h1 class="titular__titulo titular__titulo--foto">{{ m.nombre }}</h1>
+  <p class="titular__bajada">Subida el {{ m.creado | fecha }}{% if m.subido_por %} por {{ m.subido_por }}{% endif %}.
+    {% if m.reemplazos %}Reemplazada {{ m.reemplazos }} {{ "vez" if m.reemplazos == 1 else "veces" }}, la última el {{ m.actualizado | fecha }}.{% endif %}</p>
+</header>
+
+{% if papelera %}
+<div class="papelera-nota papelera-nota--foto" role="status">
+  <p>Está en la papelera: no se ve en la tienda y se borra del todo el {{ m.se_borra | fecha }}.</p>
+</div>
+{% endif %}
+
+<div class="ficha" data-medio="{{ m.id }}" data-version="{{ m.version }}" data-nombre="{{ m.nombre }}" data-max-mb="{{ max_mb }}" data-dias="{{ dias }}">
+  {# ---------------------------------------------------------- La foto #}
+  <section class="tarjeta ficha__foto" aria-label="Vista previa">
+    <figure class="ficha__marco">
+      <img class="ficha__img" src="{{ m.grande }}" srcset="{{ m.srcset }}" sizes="(min-width: 68em) 40rem, 100vw"
+           alt="{{ m.alt }}" width="{{ m.ancho }}" height="{{ m.alto }}" decoding="async">
+    </figure>
+    <dl class="datos datos--foto">
+      <div><dt>Medidas</dt><dd>{{ m.ancho }} × {{ m.alto }} px</dd></div>
+      <div><dt>Archivo original</dt><dd>{{ m.formato_original }}, {{ m.bytes_original | peso }}</dd></div>
+      <div><dt>Tamaños para la tienda</dt><dd>
+        {% for t in m.tamanos %}<a href="{{ t.url }}" target="_blank" rel="noopener">{{ t.ancho }} px</a>{% if not loop.last %}, {% endif %}{% endfor %}
+      </dd></div>
+    </dl>
+    <p class="tarjeta__ayuda">Los datos de ubicación y del celular se borraron al subirla. Se guarda además una copia de buena calidad que no es pública, para poder generar tamaños nuevos en el futuro.</p>
+  </section>
+
+  <div class="ficha__lado">
+    {# ------------------------------------------------- Texto alternativo #}
+    <section class="tarjeta" aria-labelledby="titulo-alt">
+      <h2 class="tarjeta__titulo" id="titulo-alt">Descripción de la foto</h2>
+      <p class="tarjeta__bajada">La leen los lectores de pantalla y los buscadores. Contá qué se ve, sin «foto de».</p>
+      <form class="formulario" data-alt novalidate>
+        <div class="campo">
+          <label class="campo__etiqueta" for="alt">Texto alternativo</label>
+          <textarea class="campo__control campo__control--texto" id="alt" name="alt" rows="3" maxlength="250"
+                    aria-describedby="ayuda-alt error-alt" placeholder="Por ejemplo: aros tejidos celestes sobre un mantel de lino">{{ m.alt }}</textarea>
+          <p class="campo__ayuda" id="ayuda-alt"><span data-alt-cuenta>{{ m.alt | length }}</span> de 250 caracteres.</p>
+          <p class="campo__error" id="error-alt" role="alert"></p>
+        </div>
+        <button class="boton boton--borde" type="submit">Guardar la descripción</button>
+      </form>
+    </section>
+
+    {# ------------------------------------------------------- Dónde se usa #}
+    <section class="tarjeta" aria-labelledby="titulo-usos">
+      <h2 class="tarjeta__titulo" id="titulo-usos">Dónde se usa</h2>
+      {% if not usos_ok %}
+      <p class="formulario__error">No pudimos comprobar dónde se usa. Recargá la página en unos minutos.</p>
+      {% elif usos %}
+      <ul class="usos" role="list">
+        {% for u in usos %}
+        <li class="uso"><span class="uso__seccion">{{ u.seccion }}</span>
+          {% if u.url %}<a href="{{ u.url }}">{{ u.texto }}</a>{% else %}{{ u.texto }}{% endif %}</li>
+        {% endfor %}
+      </ul>
+      <p class="tarjeta__ayuda">Mientras se use, no se puede mandar a la papelera.</p>
+      {% else %}
+      <p class="vacio">Todavía no se usa en ninguna parte de la tienda. Cuando Productos, Marca y Portada estén en el panel, vas a ver acá cada lugar donde aparece.</p>
+      {% endif %}
+    </section>
+
+    {# ------------------------------------------------------------ Acciones #}
+    <section class="tarjeta" aria-labelledby="titulo-acciones">
+      <h2 class="tarjeta__titulo" id="titulo-acciones">{% if papelera %}Papelera{% else %}Cambiar o quitar{% endif %}</h2>
+      {% if papelera %}
+      <p class="tarjeta__bajada">Si la restaurás, vuelve a la biblioteca tal como estaba.</p>
+      <div class="acciones">
+        <button class="boton boton--accion" type="button" data-restaurar>Restaurar la foto</button>
+        {% if puede_eliminar %}
+        <button class="boton boton--peligro" type="button" data-eliminar>Borrar del todo</button>
+        {% endif %}
+      </div>
+      {% else %}
+      {% if disponible %}
+      <form class="formulario reemplazo" data-reemplazo novalidate>
+        <div class="campo">
+          <label class="campo__etiqueta" for="reemplazo">Reemplazar por otra foto</label>
+          <input class="campo__control campo__control--archivo" id="reemplazo" name="archivo" type="file" aria-describedby="ayuda-reemplazo error-reemplazo"
+                 accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif">
+          <p class="campo__ayuda" id="ayuda-reemplazo">Donde se use esta foto se va a ver la nueva. La anterior se guarda {{ dias }} días por si hace falta volver atrás.</p>
+          <p class="campo__error" id="error-reemplazo" role="alert"></p>
+        </div>
+        <button class="boton boton--borde" type="submit">Reemplazar la foto</button>
+      </form>
+      {% else %}
+      <p class="vacio">{{ motivo }}</p>
+      {% endif %}
+      <div class="quitar">
+        <button class="boton boton--peligro" type="button" data-papelera {% if usos or not usos_ok %}disabled aria-describedby="motivo-papelera"{% endif %}>Mandar a la papelera</button>
+        {% if usos %}<p class="acciones__bloqueo" id="motivo-papelera">Se está usando: primero cambiala en esos lugares.</p>
+        {% elif not usos_ok %}<p class="acciones__bloqueo" id="motivo-papelera">No se pudo comprobar dónde se usa.</p>{% endif %}
+      </div>
+      {% endif %}
+      <p class="formulario__error" data-acciones-error role="alert"></p>
+    </section>
+  </div>
+</div>
+
+<dialog class="dialogo" data-dialogo aria-labelledby="dialogo-titulo">
+  <form class="dialogo__cuerpo" method="dialog" novalidate>
+    <h2 class="dialogo__titulo" id="dialogo-titulo" data-dialogo-titulo></h2>
+    <p class="dialogo__texto" data-dialogo-texto></p>
+    <ul class="usos usos--dialogo" role="list" data-dialogo-usos hidden></ul>
+    <p class="formulario__error" data-dialogo-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-dialogo-volver>Volver</button>
+      <button class="boton boton--peligro-lleno" type="submit" data-dialogo-confirmar></button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

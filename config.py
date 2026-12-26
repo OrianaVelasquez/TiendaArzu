@@ -51,3 +51,38 @@ RESERVA_AVISO_HORAS = _entero("RESERVA_AVISO_HORAS", 12)
 # Stock bajo: productos con esta cantidad o menos (y más de cero).
 # Las piezas son hechas a mano y se hacen pocas de cada una.
 STOCK_BAJO = _entero("STOCK_BAJO", 2)
+
+# ------------------------------------------------------- Panel: imágenes (etapa C)
+# Entorno: "produccion" en el sitio publicado. En Render se detecta solo
+# (Render define la variable RENDER); ENTORNO lo fuerza en cualquier hosting.
+ENTORNO = (os.environ.get("ENTORNO", "").strip().lower()
+           or ("produccion" if os.environ.get("RENDER") else "desarrollo"))
+EN_PRODUCCION = ENTORNO == "produccion"
+
+# Dónde se guardan las fotos subidas desde el panel:
+#   local → carpeta MEDIA_LOCAL_DIR (solo desarrollo y pruebas; en producción
+#           se niega a funcionar, porque el disco de Render se borra en cada
+#           despliegue y las fotos se perderían)
+#   r2    → Cloudflare R2 (todavía no conectado: ver docs/imagenes.md)
+# Sin valor: local en desarrollo, r2 en producción.
+ALMACENAMIENTO = (os.environ.get("ALMACENAMIENTO", "").strip().lower()
+                  or ("r2" if EN_PRODUCCION else "local"))
+MEDIA_LOCAL_DIR = os.environ.get("MEDIA_LOCAL_DIR", "").strip() or "media_local"
+
+# Cloudflare R2 (etapa futura). Dos buckets: el público con las fotos
+# optimizadas y uno privado con las copias maestras. Nada de esto se usa
+# mientras ALMACENAMIENTO no sea "r2".
+R2_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "").strip()
+R2_ACCESS_KEY_ID = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+R2_SECRET_ACCESS_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+R2_BUCKET = os.environ.get("R2_BUCKET", "").strip()
+R2_BUCKET_PRIVADO = os.environ.get("R2_BUCKET_PRIVADO", "").strip()
+# Dirección pública de las fotos (por ejemplo https://media.tudominio.com.ar)
+MEDIA_BASE_URL = os.environ.get("MEDIA_BASE_URL", "").strip().rstrip("/")
+
+# Límites de las fotos
+IMAGEN_MAX_MB = _entero("IMAGEN_MAX_MB", 10)              # por archivo
+IMAGEN_LOTE = _entero("IMAGEN_LOTE", 10)                  # fotos por tanda
+IMAGEN_MAX_MEGAPIXELES = _entero("IMAGEN_MAX_MEGAPIXELES", 40)
+SUBIDAS_POR_HORA = _entero("SUBIDAS_POR_HORA", 120)       # por cuenta y por IP
+PAPELERA_DIAS = _entero("PAPELERA_DIAS", 30)              # después se borran del todo

@@ -118,6 +118,10 @@ opentelemetry-sdk==1.46.1
 opentelemetry-semantic-conventions==0.67b1
     # via opentelemetry-sdk
 pillow==13.0.0
+    # via
+    #   pillow-heif
+    #   tiendaarzu
+pillow-heif==1.9.0
     # via tiendaarzu
 protobuf==7.37.0
     # via
