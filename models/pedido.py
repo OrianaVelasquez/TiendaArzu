@@ -19,7 +19,18 @@ EstadoPedido = Literal[
 class ItemPedido(BaseModel):
     producto_id: str
     cantidad: int = Field(gt=0)
-    color: str | None = None
+    color: str | None = Field(default=None, max_length=30)
+    # Etapa D2: el color con stock propio que se eligió (id permanente del color)
+    variante_id: str | None = Field(default=None, max_length=20)
+
+    @field_validator("variante_id")
+    @classmethod
+    def variante_valida(cls, valor: str | None) -> str | None:
+        if valor in (None, ""):
+            return None
+        if not re.fullmatch(r"v[0-9a-f]{8}", valor):
+            raise ValueError("El color elegido no es válido. Elegilo de nuevo.")
+        return valor
 
 
 class Pedido(BaseModel):

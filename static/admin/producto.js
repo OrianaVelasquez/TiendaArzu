@@ -1,14 +1,20 @@
 // Ficha de un producto: datos, fotos de la biblioteca, colores, stock y estado.
 // El servidor vuelve a validar todo; acá solo se arma el pedido y se muestran
 // los errores junto a cada campo.
+//
+// Colores (etapa D2), según el modo del producto:
+//   nuevo / variantes  editor de colores con stock propio
+//   compartido         colores anteriores con un solo stock: se pueden quitar o separar
+//   simple             sin colores: se le pueden agregar separando su stock
 import { api, avisar, el, ocupado } from "./panel.js";
+import { editorColores, claveColor } from "./colores-editor.js";
 
 const datos = JSON.parse(document.getElementById("datos-producto")?.textContent || "{}");
 const id = datos.id;
 const MAX_IMAGENES = datos.maxImagenes || 8;
 const MAX_COLORES = datos.maxColores || 12;
 const MAX_BYTES = (datos.maxMb || 10) * 1024 * 1024;
-const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/;
+const MODO = datos.modo || "nuevo";
 
 let imagenes = [...(datos.imagenes || [])];        // [{id, nombre, vista, estado}]
 let anteriores = [...(datos.anteriores || [])];    // direcciones de /static/fotos que se conservan
@@ -101,51 +107,75 @@ function pintarAnteriores() {
 }
 
 /* ---------- Colores ---------- */
-const listaColores = document.querySelector("[data-colores]");
-const vacioColores = document.querySelector("[data-colores-vacio]");
-const muestra = document.getElementById("color-muestra");
-const codigo = document.getElementById("color-codigo");
 const errorColores = document.getElementById("error-colores");
+const paleta = datos.paleta || [];
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
+// Colores compartidos (productos anteriores): solo se pueden quitar
+const listaColores = document.querySelector("[data-colores]");
 function pintarColores() {
+  if (!listaColores) return;
   listaColores.replaceChildren(...colores.map((color, i) => {
     const boton = el("button", { class: "color-producto__quitar", type: "button", "aria-label": `Quitar el color ${color}`, text: "×" });
     boton.addEventListener("click", () => {
       colores.splice(i, 1);
       marcar();
       pintarColores();
-      codigo.focus();
     });
     const punto = el("span", { class: "color-producto__muestra", "aria-hidden": "true" });
     punto.style.setProperty("--c", color);
     return el("li", { class: "color-producto" }, punto, el("span", { class: "color-producto__codigo", text: color }), boton);
   }));
-  vacioColores.hidden = colores.length > 0;
 }
 
-muestra?.addEventListener("input", () => { codigo.value = muestra.value; });
-codigo?.addEventListener("input", () => {
-  const valor = codigo.value.trim().toLowerCase();
-  if (/^#[0-9a-f]{6}$/.test(valor)) muestra.value = valor;
-});
-document.querySelector("[data-agregar-color]")?.addEventListener("click", () => {
-  errorColores.textContent = "";
-  codigo.removeAttribute("aria-invalid");
-  let valor = codigo.value.trim().toLowerCase();
-  if (valor && !valor.startsWith("#")) valor = `#${valor}`;
-  const problema = !HEX.test(valor) ? "Escribí un código como #d4af37."
-    : colores.includes(valor) ? "Ese color ya está."
-    : colores.length >= MAX_COLORES ? `Hasta ${MAX_COLORES} colores por producto.` : "";
-  if (problema) {
-    errorColores.textContent = problema;
-    codigo.setAttribute("aria-invalid", "true");
-    codigo.focus();
-    return;
-  }
-  colores.push(valor);
-  marcar();
-  pintarColores();
-});
+// Colores con stock propio: editor (producto nuevo o con stock por color)
+const cajaEditor = document.querySelector("[data-editor-colores]");
+const totalColores = document.querySelector("[data-colores-total]");
+const stockGeneral = document.querySelector("[data-stock-general]");
+let editor = null;
+
+function actualizarTotal() {
+  if (!editor || MODO !== "nuevo") return;
+  const hay = editor.items.length > 0;
+  if (stockGeneral) stockGeneral.hidden = hay;
+  totalColores.hidden = !hay;
+  const suma = editor.items.reduce((t, i) => t + (Number.isInteger(i.stock) ? i.stock : 0), 0);
+  totalColores.textContent = `Stock total: ${plural(suma, "unidad", "unidades")} (la suma de los colores).`;
+}
+
+if (cajaEditor) {
+  editor = editorColores(cajaEditor, {
+    items: (datos.variantes || []).map((v) => ({ id: v.id, nombre: v.nombre, hex: v.hex, activa: v.activa,
+      stockActual: v.stock, abiertos: v.abiertos || 0 })),
+    paleta,
+    max: MAX_COLORES,
+    maxNombre: datos.maxNombreColor || 30,
+    // Al crear, cada color lleva su stock; al editar, solo los colores nuevos (stock inicial)
+    conStock: (item) => !item.id,
+    etiquetaStock: MODO === "nuevo" ? "Stock" : "Stock inicial",
+    alCambiar: () => { marcar(); actualizarTotal(); },
+    quitar: (item) => {
+      // Qué hacer en vez de quitarlo: si ya no se vende, solo se explica por qué sigue
+      const cola = item.activa === false ? "por eso no se puede quitar, pero ya no se vende." : "para que no se venda, desmarcá «Se vende».";
+      if (item.stockActual > 0) return { motivo: `Tiene ${plural(item.stockActual, "unidad", "unidades")}: ${cola}` };
+      if (item.abiertos > 0) return { motivo: `Tiene ${plural(item.abiertos, "pedido abierto", "pedidos abiertos")}: ${cola}` };
+      if ((datos.variantes || []).length === 1) return { motivo: item.activa === false ? "Es el único color: no se puede quitar, pero ya no se vende." : "Es el único color: si no querés venderlo, desmarcá «Se vende»." };
+      return { hacer: () => quitarColor(item) };
+    },
+  });
+  actualizarTotal();
+}
+
+function quitarColor(item) {
+  preguntar({
+    titulo: `Quitar ${item.nombre}`,
+    texto: `${item.nombre} deja de ser un color de este producto. Los pedidos ya hechos lo conservan.` +
+      (sucio ? " Tenés otros cambios sin guardar: se van a perder." : ""),
+    boton: "Quitar el color", listo: `Se quitó ${item.nombre}.`,
+    hacer: () => api(`/admin/api/productos/${encodeURIComponent(id)}/colores/${encodeURIComponent(item.id)}/quitar`,
+      { metodo: "POST" }),
+  });
+}
 
 /* ---------- Descripción ---------- */
 const descripcion = document.getElementById("descripcion");
@@ -193,10 +223,16 @@ form?.addEventListener("submit", async (evento) => {
     categoria: valores.get("categoria"),
     tipo: valores.get("tipo") || null,
     precio,
-    colores,
     descripcion: valores.get("descripcion") || null,
     imagenes: imagenes.filter((f) => f.estado !== "falta").map((f) => f.id),
   };
+  if (MODO === "compartido") cuerpo.colores = colores;
+  const problemaColor = editor?.validar();
+  if (editor && MODO === "variantes") {
+    cuerpo.variantes = editor.items.map((i) => (i.id
+      ? { id: i.id, nombre: i.nombre.trim(), hex: i.hex, activa: i.activa !== false }
+      : { nombre: i.nombre.trim(), hex: i.hex, activa: i.activa !== false, stock_inicial: i.stock, a_paleta: !!i.a_paleta }));
+  }
   const locales = [];
   if (String(cuerpo.nombre).trim().length < 2) locales.push(["nombre", "Escribí el nombre del producto."]);
   if (!cuerpo.categoria) locales.push(["categoria", "Elegí una categoría."]);
@@ -204,14 +240,20 @@ form?.addEventListener("submit", async (evento) => {
   if (id) {
     Object.assign(cuerpo, { version: datos.version });
     if (listaAnteriores) cuerpo.fotos_anteriores = anteriores;
+  } else if (editor && editor.items.length) {
+    // Con colores, el stock va en cada color: el total lo calcula la tienda
+    Object.assign(cuerpo, { estado: boton.dataset.estado || "borrador",
+      variantes: editor.items.map((i) => ({ nombre: i.nombre.trim(), hex: i.hex, activa: i.activa !== false,
+        stock: i.stock, a_paleta: !!i.a_paleta })) });
   } else {
     const stock = Number(valores.get("stock"));
     if (!Number.isInteger(stock) || stock < 0) locales.push(["stock", "El stock tiene que ser un número entero, 0 o más."]);
     Object.assign(cuerpo, { stock, estado: boton.dataset.estado || "borrador" });
   }
-  if (locales.length) {
+  if (locales.length || problemaColor) {
     locales.forEach(([campo, mensaje]) => errorEnCampo(campo, mensaje));
-    document.getElementById(locales[0][0] === "stock" ? "stock-inicial" : locales[0][0])?.focus();
+    if (locales.length) document.getElementById(locales[0][0] === "stock" ? "stock-inicial" : locales[0][0])?.focus();
+    else problemaColor.focus();
     return;
   }
 
@@ -228,13 +270,19 @@ form?.addEventListener("submit", async (evento) => {
     let primero = null;
     for (const item of lista) {
       const campo = item.loc?.[1];
-      const lugar = campo && errorEnCampo(campo, String(item.msg || "").replace(/^Value error, /, ""));
+      const mensaje = String(item.msg || "").replace(/^Value error, /, "");
+      let lugar = null;
+      if (campo === "variantes" && Number.isInteger(item.loc?.[2])) lugar = editor?.errorEnFila(item.loc[2], mensaje);
+      else if (campo === "variantes") { errorColores.textContent = mensaje; lugar = errorColores; }
+      else lugar = campo && errorEnCampo(campo, mensaje);
       primero ||= lugar;
     }
     if (!primero) {
-      const enFotos = String(error.detalle?.codigo || "").startsWith("foto");
-      (enFotos ? errorImagenes : errorGeneral).textContent = error.message;
-      primero = enFotos ? errorImagenes : errorGeneral;
+      const codigoError = String(error.detalle?.codigo || "");
+      const destino = codigoError.startsWith("foto") ? errorImagenes
+        : ["colores", "quitar_color", "sin_colores"].includes(codigoError) ? errorColores : errorGeneral;
+      destino.textContent = error.message;
+      primero = destino;
     }
     if (primero.focus && primero.matches?.("input, select, textarea")) primero.focus();
     else primero.scrollIntoView?.({ block: "center" });
@@ -274,6 +322,137 @@ formStock?.addEventListener("submit", async (evento) => {
     }
   } finally {
     ocupado(boton, false);
+  }
+});
+
+/* ---------- Stock por color (todo junto o nada) ---------- */
+const formStockColores = document.querySelector("[data-stock-colores]");
+const vistos = Object.fromEntries((datos.variantes || []).map((v) => [v.id, v.stock]));
+formStockColores?.addEventListener("submit", async (evento) => {
+  evento.preventDefault();
+  const error = document.getElementById("error-stock");
+  error.textContent = "";
+  const campos = [...formStockColores.querySelectorAll("[data-stock-color]")];
+  campos.forEach((c) => c.removeAttribute("aria-invalid"));
+  const malo = campos.find((c) => c.value === "" || !Number.isInteger(Number(c.value)) || Number(c.value) < 0 || Number(c.value) > 100000);
+  if (malo) {
+    error.textContent = "Cada color necesita un número entero, de 0 a 100000.";
+    malo.setAttribute("aria-invalid", "true");
+    malo.focus();
+    return;
+  }
+  const cambios = campos.map((c) => ({ id: c.dataset.stockColor, anterior: vistos[c.dataset.stockColor], nuevo: Number(c.value) }))
+    .filter((c) => c.anterior !== c.nuevo);
+  if (!cambios.length) { avisar("No había cambios de stock."); return; }
+  const boton = formStockColores.querySelector("button[type=submit]");
+  ocupado(boton, true, "Guardando…");
+  try {
+    const r = await api(`/admin/api/productos/${encodeURIComponent(id)}/stock`, { metodo: "POST", datos: { colores: cambios } });
+    for (const v of r.producto.variantes) {
+      vistos[v.id] = v.stock;
+      const campo = formStockColores.querySelector(`[data-stock-color="${v.id}"]`);
+      if (campo) campo.value = v.stock;
+    }
+    pintarTotalStock(r.producto);
+    avisar(`Stock guardado: ${plural(r.producto.stock, "unidad", "unidades")} en total.`);
+  } catch (e) {
+    error.textContent = e.message;
+    if (e.detalle?.codigo === "stock_cambio" && e.detalle.colores) {
+      // Entró una venta: se muestran los valores actuales para decidir de nuevo
+      for (const [vid, stock] of Object.entries(e.detalle.colores)) {
+        vistos[vid] = stock;
+        const campo = formStockColores.querySelector(`[data-stock-color="${vid}"]`);
+        if (campo) { campo.value = stock; campo.setAttribute("aria-invalid", "true"); }
+      }
+    }
+  } finally {
+    ocupado(boton, false);
+  }
+});
+
+function pintarTotalStock(p) {
+  const nodo = document.querySelector("[data-stock-total]");
+  if (!nodo) return;
+  nodo.textContent = `Total: ${plural(p.stock, "unidad", "unidades")}` +
+    (p.stock_vendible !== p.stock ? `, se venden ${p.stock_vendible}.` : ".");
+}
+
+// Mientras se escribe, el total muestra lo que va a quedar (todavía sin guardar)
+formStockColores?.addEventListener("input", () => {
+  let total = 0, vendible = 0;
+  for (const campo of formStockColores.querySelectorAll("[data-stock-color]")) {
+    const n = Math.max(0, Number.parseInt(campo.value, 10) || 0);
+    total += n;
+    const v = (datos.variantes || []).find((x) => x.id === campo.dataset.stockColor);
+    if (!v || v.activa !== false) vendible += n;
+  }
+  pintarTotalStock({ stock: total, stock_vendible: vendible });
+});
+
+/* ---------- Separar el stock por color (o agregar colores a un producto sin colores) ---------- */
+const separar = document.querySelector("[data-separar]");
+const NOMBRES_CONOCIDOS = { "#d4af37": "Dorado", "#ffd700": "Dorado", "#c0c0c0": "Plateado", "#000000": "Negro", "#ffffff": "Blanco" };
+let editorSeparar = null;
+
+function sugerirNombres(codigos) {
+  // Nombre de la paleta (por código) o de los conocidos; sin repetir
+  const usados = new Set();
+  return codigos.map((hex) => {
+    let nombre = paleta.find((c) => c.hex === hex)?.nombre || NOMBRES_CONOCIDOS[hex] || "";
+    if (nombre) {
+      let n = 2;
+      const base = nombre;
+      while (usados.has(claveColor(nombre))) nombre = `${base} ${n++}`;
+      usados.add(claveColor(nombre));
+    }
+    return { nombre, hex, activa: true, stock: 0 };
+  });
+}
+
+function pintarSuma() {
+  const suma = editorSeparar.items.reduce((t, i) => t + (Number.isInteger(i.stock) ? i.stock : 0), 0);
+  const nodo = separar.querySelector("[data-separar-suma]");
+  nodo.textContent = `Repartiste ${suma} de ${datos.stock}.`;
+  nodo.classList.toggle("es-exacta", suma === datos.stock && editorSeparar.items.length > 0);
+}
+
+document.querySelector("[data-abrir-separar]")?.addEventListener("click", () => {
+  if (sucio && !confirm("Tenés cambios sin guardar en los datos del producto. ¿Seguís igual? Se van a perder.")) return;
+  editorSeparar = editorColores(separar.querySelector("[data-editor-separar]"), {
+    items: sugerirNombres(colores), paleta, max: MAX_COLORES, maxNombre: datos.maxNombreColor || 30,
+    conStock: () => true, habilitar: false, alCambiar: pintarSuma,
+  });
+  separar.querySelector("[data-separar-error]").textContent = "";
+  pintarSuma();
+  separar.showModal();
+});
+separar?.querySelector("[data-separar-volver]")?.addEventListener("click", () => separar.close());
+separar?.querySelector("form")?.addEventListener("submit", async (evento) => {
+  evento.preventDefault();
+  const error = separar.querySelector("[data-separar-error]");
+  error.textContent = "";
+  const problema = editorSeparar.validar();
+  if (problema) { problema.focus(); return; }
+  if (!editorSeparar.items.length) { error.textContent = "Agregá al menos un color."; return; }
+  const suma = editorSeparar.items.reduce((t, i) => t + i.stock, 0);
+  if (suma !== datos.stock) {
+    error.textContent = `El reparto tiene que sumar exactamente ${datos.stock}: ahora suma ${suma}.`;
+    return;
+  }
+  const boton = separar.querySelector("[data-separar-confirmar]");
+  ocupado(boton, true, "Separando…");
+  try {
+    await api(`/admin/api/productos/${encodeURIComponent(id)}/separar`, { metodo: "POST", datos: {
+      anterior: datos.stock,
+      variantes: editorSeparar.items.map((i) => ({ nombre: i.nombre.trim(), hex: i.hex, stock: i.stock, a_paleta: !!i.a_paleta })),
+    } });
+    volverConAviso("Listo: el stock quedó separado por color.");
+  } catch (e) {
+    ocupado(boton, false);
+    const lista = Array.isArray(e.detalle) ? e.detalle : [];
+    const fila = lista.find((d) => d.loc?.[1] === "variantes" && Number.isInteger(d.loc?.[2]));
+    if (fila) editorSeparar.errorEnFila(fila.loc[2], String(fila.msg).replace(/^Value error, /, ""));
+    else error.textContent = e.message;
   }
 });
 

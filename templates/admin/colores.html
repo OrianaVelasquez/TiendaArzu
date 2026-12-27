@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block titulo %}Colores{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/colores.js"></script>{% endblock %}
+{% block contenido %}
+<header class="titular">
+  <h1 class="titular__titulo">Colores</h1>
+  <p class="titular__bajada">Una paleta para elegir rápido al cargar productos. Cada producto guarda su propia copia del nombre y el código: cambiar un color acá no cambia los productos que ya lo usan ni los pedidos.</p>
+</header>
+
+<script type="application/json" id="datos-colores">{{ {"maxNombre": max_nombre_color} | tojson }}</script>
+
+<div class="ficha ficha--colores">
+  <section class="tarjeta" aria-labelledby="titulo-nuevo">
+    <h2 class="tarjeta__titulo" id="titulo-nuevo">Agregar un color</h2>
+    <form class="formulario agregar-color agregar-color--paleta" data-nuevo-color novalidate>
+      <div class="campo">
+        <label class="campo__etiqueta" for="nuevo-nombre">Nombre</label>
+        <input class="campo__control" id="nuevo-nombre" name="nombre" type="text" maxlength="{{ max_nombre_color }}" autocomplete="off"
+               placeholder="Por ejemplo: Verde agua" aria-describedby="error-nuevo" required>
+      </div>
+      <label class="sr" for="nuevo-picker">Elegir el color</label>
+      <input class="agregar-color__muestra" id="nuevo-picker" type="color" value="#49b976">
+      <div class="campo campo--codigo">
+        <label class="campo__etiqueta" for="nuevo-hex">Código</label>
+        <input class="campo__control" id="nuevo-hex" name="hex" type="text" value="#49b976" maxlength="7" autocomplete="off"
+               spellcheck="false" aria-describedby="error-nuevo">
+      </div>
+      <button class="boton boton--accion" type="submit">Agregar a la paleta</button>
+    </form>
+    <p class="campo__error" id="error-nuevo" role="alert"></p>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-paleta">
+    <div class="tarjeta__cabeza">
+      <h2 class="tarjeta__titulo" id="titulo-paleta">Paleta</h2>
+      <span class="tarjeta__dato">{{ colores | length }} {{ "color" if colores | length == 1 else "colores" }}</span>
+    </div>
+    {% if colores %}
+    <ul class="paleta" role="list">
+      {% for c in colores %}
+      <li class="paleta__color{% if not c.activo %} es-inactivo{% endif %}" data-color="{{ c.id }}">
+        <form class="paleta__form" novalidate aria-label="Editar {{ c.nombre }}">
+          <svg class="paleta__muestra" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="{{ c.hex }}" data-muestra/></svg>
+          <div class="campo">
+            <label class="campo__etiqueta" for="nombre-{{ c.id }}">Nombre</label>
+            <input class="campo__control" id="nombre-{{ c.id }}" name="nombre" type="text" value="{{ c.nombre }}"
+                   maxlength="{{ max_nombre_color }}" autocomplete="off" aria-describedby="error-{{ c.id }}">
+          </div>
+          <span class="color-fila__codigo">
+            <label class="sr" for="picker-{{ c.id }}">Elegir el color {{ c.nombre }}</label>
+            <input class="agregar-color__muestra" id="picker-{{ c.id }}" type="color" value="{{ c.hex if c.hex | length == 7 else '#000000' }}" data-picker>
+            <label class="sr" for="hex-{{ c.id }}">Código de {{ c.nombre }}</label>
+            <input class="campo__control" id="hex-{{ c.id }}" name="hex" type="text" value="{{ c.hex }}" maxlength="7"
+                   autocomplete="off" spellcheck="false" aria-describedby="error-{{ c.id }}">
+          </span>
+          <span class="paleta__botones">
+            <button class="boton boton--borde boton--chico" type="submit">Guardar</button>
+            <button class="boton boton--borde boton--chico" type="button" data-activar="{{ 'desactivar' if c.activo else 'activar' }}">
+              {{ "Desactivar" if c.activo else "Volver a activar" }}</button>
+          </span>
+          {% if not c.activo %}<span class="paleta__nota">Desactivado: no aparece al elegir colores.</span>{% endif %}
+        </form>
+        <p class="campo__error" id="error-{{ c.id }}" role="alert"></p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="vacio">Todavía no hay colores en la paleta. Agregá los que más usás, o creálos desde la ficha de un producto con «Guardar también en la paleta».</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

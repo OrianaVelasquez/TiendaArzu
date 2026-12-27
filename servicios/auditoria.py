@@ -46,7 +46,30 @@ ACCIONES = {
     "producto_archivado": "Archivó un producto",
     "producto_restaurado": "Restauró un producto archivado",
     "producto_eliminado": "Borró un producto del todo",
+    # Etapa D2: colores con stock propio y paleta.
+    "producto_colores": "Cambió los colores de un producto",
+    "producto_color_quitado": "Quitó un color de un producto",
+    "producto_stock_separado": "Separó el stock de un producto por color",
+    "color_creado": "Agregó un color a la paleta",
+    "color_editado": "Editó un color de la paleta",
+    "color_desactivado": "Desactivó un color de la paleta",
+    "color_activado": "Volvió a activar un color de la paleta",
 }
+
+# Cómo se cuenta cada cambio de color de un producto (producto_colores)
+_CAMBIO_COLOR = {
+    "agregado": lambda c: f"agregó {c.get('color')}" + (f" con {c['stock']}" if c.get("stock") else ""),
+    "nombre": lambda c: f"{c.get('antes')} pasó a llamarse {c.get('despues')}",
+    "codigo": lambda c: f"cambió el código de {c.get('color')}",
+    "deshabilitado": lambda c: f"deshabilitó {c.get('color')}",
+    "habilitado": lambda c: f"habilitó {c.get('color')}",
+    "orden": lambda c: "cambió el orden",
+}
+
+
+def _stock_colores(detalle: dict) -> str:
+    partes = [f"{c.get('color')} de {c.get('antes')} a {c.get('despues')}" for c in detalle.get("colores") or []]
+    return f"{detalle['nombre']}: stock de " + ", ".join(partes)
 
 
 def _ahora() -> datetime:
@@ -98,7 +121,22 @@ def _resumen(evento: dict) -> str | None:
             partes.insert(0, f"precio de {pesos(detalle['precio_antes'])} a {pesos(detalle['precio_despues'])}")
         return f"{detalle['nombre']}: {', '.join(partes)}" if partes else detalle["nombre"]
     if evento["accion"] == "producto_stock" and detalle.get("nombre"):
+        if detalle.get("colores"):
+            return _stock_colores(detalle)
         return f"{detalle['nombre']}: stock de {detalle.get('antes')} a {detalle.get('despues')}"
+    if evento["accion"] == "producto_colores" and detalle.get("nombre"):
+        partes = [_CAMBIO_COLOR[c["tipo"]](c) for c in detalle.get("cambios") or [] if c.get("tipo") in _CAMBIO_COLOR]
+        return f"{detalle['nombre']}: {', '.join(dict.fromkeys(partes))}" if partes else detalle["nombre"]
+    if evento["accion"] == "producto_color_quitado" and detalle.get("nombre"):
+        return f"{detalle['nombre']}: {detalle.get('color')}"
+    if evento["accion"] == "producto_stock_separado" and detalle.get("nombre"):
+        reparto = ", ".join(f"{c.get('color')} {c.get('stock')}" for c in detalle.get("reparto") or [])
+        return f"{detalle['nombre']}: {detalle.get('stock')} en total ({reparto})"
+    if evento["accion"] == "color_editado" and detalle.get("nombre"):
+        antes = detalle.get("nombre_antes")
+        return f"{antes} pasó a llamarse {detalle['nombre']}" if antes and antes != detalle["nombre"] else detalle["nombre"]
+    if evento["accion"].startswith("color_") and detalle.get("nombre"):
+        return detalle["nombre"]
     if evento["accion"].startswith("producto_") and detalle.get("nombre"):
         return detalle["nombre"]
     if evento["accion"] == "papelera_vaciada":

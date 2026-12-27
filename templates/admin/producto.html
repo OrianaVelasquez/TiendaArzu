@@ -5,6 +5,7 @@
 {% block contenido %}
 {% set nuevo = p is none %}
 {% set archivado = p and p.estado == "archivado" %}
+{% set modo = p.modo if p else "nuevo" %}
 <p class="migas"><a href="/admin/productos{% if p and p.estado != 'publicado' %}?estado={{ p.estado }}{% endif %}">Volver a Productos</a></p>
 
 <header class="titular">
@@ -31,8 +32,18 @@
   "imagenes": p.imagenes if p else [],
   "anteriores": p.fotos_anteriores if p else [],
   "colores": p.colores if p else [],
-  "maxImagenes": max_imagenes, "maxColores": max_colores, "maxMb": max_mb,
+  "modo": modo,
+  "variantes": p.variantes if p else [],
+  "abiertos": (p.abiertos or 0) if p else 0,
+  "paleta": paleta,
+  "maxImagenes": max_imagenes, "maxColores": max_colores, "maxMb": max_mb, "maxNombreColor": max_nombre_color,
 } | tojson }}</script>
+
+{% if p and p.stock_inconsistente %}
+<div class="papelera-nota papelera-nota--alerta" role="alert">
+  <p><strong>Revisá el stock de este producto.</strong> El total guardado ({{ p.stock }}) no coincide con la suma de sus colores. No lo corregimos solo: avisanos para revisarlo antes de cambiar el stock.</p>
+</div>
+{% endif %}
 
 <div class="ficha ficha--producto">
   <form class="producto-form" data-producto novalidate aria-label="Datos del producto">
@@ -76,9 +87,10 @@
           <p class="campo__error" id="error-precio" role="alert"></p>
         </div>
         {% if nuevo %}
-        <div class="campo campo--stock">
+        <div class="campo campo--stock" data-stock-general>
           <label class="campo__etiqueta" for="stock-inicial">Stock</label>
-          <input class="campo__control" id="stock-inicial" name="stock" type="number" inputmode="numeric" min="0" max="100000" step="1" value="0" aria-describedby="error-stock">
+          <input class="campo__control" id="stock-inicial" name="stock" type="number" inputmode="numeric" min="0" max="100000" step="1" value="0" aria-describedby="ayuda-stock error-stock">
+          <p class="campo__ayuda" id="ayuda-stock">Si tiene colores, el stock se carga en cada color.</p>
           <p class="campo__error" id="error-stock" role="alert"></p>
         </div>
         {% endif %}
@@ -117,22 +129,25 @@
       {% endif %}
     </section>
 
-    {# ----------------------------------------------------------- Colores #}
+    {# --------------------------------------------------- Colores y stock #}
     <section class="tarjeta" aria-labelledby="titulo-colores">
       <h2 class="tarjeta__titulo" id="titulo-colores">Colores</h2>
-      <p class="tarjeta__bajada">Los que se pueden elegir al comprar. El stock por color llega más adelante.</p>
-      <ul class="colores-producto" role="list" data-colores aria-label="Colores elegidos"></ul>
-      <p class="vacio" data-colores-vacio>Sin colores: en la tienda no se pide elegir uno.</p>
-      <div class="agregar-color">
-        <label class="sr" for="color-muestra">Color</label>
-        <input class="agregar-color__muestra" id="color-muestra" type="color" value="#d4af37">
-        <div class="campo">
-          <label class="campo__etiqueta" for="color-codigo">Código del color</label>
-          <input class="campo__control" id="color-codigo" type="text" value="#d4af37" maxlength="7" autocomplete="off"
-                 spellcheck="false" aria-describedby="error-colores">
-        </div>
-        <button class="boton boton--borde" type="button" data-agregar-color>Agregar color</button>
+      {% if modo in ("nuevo", "variantes") %}
+      <p class="tarjeta__bajada">Cada color tiene su propio stock. Quien compra elige uno; los agotados se ven tachados.
+        {% if modo == "variantes" %}El stock de los colores que ya existen se cambia en «Stock por color».{% endif %}</p>
+      <div data-editor-colores></div>
+      <p class="tarjeta__ayuda" data-colores-total hidden></p>
+      {% elif modo == "compartido" %}
+      <div class="papelera-nota">
+        <p>Estos colores <strong>comparten el stock</strong>: quien compra elige un color, pero hay {{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }} en total para todos. Separalo para llevar el stock de cada color.</p>
       </div>
+      <ul class="colores-producto" role="list" data-colores aria-label="Colores que comparten el stock"></ul>
+      <p class="tarjeta__ayuda">Se pueden quitar colores, pero no agregar: para sumar colores, separá el stock.</p>
+      <button class="boton boton--borde" type="button" data-abrir-separar>Separar el stock por color</button>
+      {% else %}
+      <p class="vacio">Sin colores: en la tienda no se pide elegir uno.</p>
+      <button class="boton boton--borde" type="button" data-abrir-separar>Agregar colores con su stock</button>
+      {% endif %}
       <p class="campo__error" id="error-colores" role="alert"></p>
     </section>
 
@@ -152,6 +167,29 @@
   {% if not nuevo %}
   <div class="ficha__lado">
     {# ------------------------------------------------------------- Stock #}
+    {% if modo == "variantes" %}
+    <section class="tarjeta" aria-labelledby="titulo-stock">
+      <h2 class="tarjeta__titulo" id="titulo-stock">Stock por color</h2>
+      <p class="tarjeta__bajada">Se guarda aparte: si entra una venta mientras lo cambiás, te avisa en vez de pisarla.</p>
+      <form class="formulario stock-form" data-stock-colores novalidate>
+        <ul class="stock-colores" role="list">
+          {% for v in p.variantes %}
+          <li class="stock-color{% if not v.activa %} es-deshabilitada{% endif %}">
+            <label class="stock-color__nombre" for="stock-{{ v.id }}">
+              <svg class="muestra" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="{{ v.hex }}"/></svg>
+              {{ v.nombre }}{% if not v.activa %} <span class="stock-color__nota">deshabilitado, no se vende</span>{% endif %}
+            </label>
+            <input class="campo__control" id="stock-{{ v.id }}" type="number" inputmode="numeric" min="0" max="100000" step="1"
+                   value="{{ v.stock }}" data-stock-color="{{ v.id }}" aria-describedby="error-stock">
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="tarjeta__ayuda" data-stock-total>Total: {{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }}{% if p.stock_vendible != p.stock %}, se venden {{ p.stock_vendible }}{% endif %}.</p>
+        <p class="campo__error" id="error-stock" role="alert"></p>
+        <button class="boton boton--borde" type="submit">Guardar el stock</button>
+      </form>
+    </section>
+    {% else %}
     <section class="tarjeta" aria-labelledby="titulo-stock">
       <h2 class="tarjeta__titulo" id="titulo-stock">Stock</h2>
       <p class="tarjeta__bajada">Se guarda aparte: si entra una venta mientras lo cambiás, te avisa en vez de pisarla.</p>
@@ -165,6 +203,7 @@
         <button class="boton boton--borde" type="submit">Guardar el stock</button>
       </form>
     </section>
+    {% endif %}
 
     {# ------------------------------------------------------ Visibilidad #}
     <section class="tarjeta" aria-labelledby="titulo-estado">
@@ -230,6 +269,26 @@
       <button class="boton boton--accion" type="button" data-selector-listo>Listo</button>
     </div>
   </div>
+</dialog>
+{% endif %}
+
+{# ---------------------------------------------- Separar el stock por color #}
+{% if p and modo in ("simple", "compartido") %}
+<dialog class="dialogo dialogo--separar" data-separar aria-labelledby="separar-titulo">
+  <form class="dialogo__cuerpo" novalidate>
+    <h2 class="dialogo__titulo" id="separar-titulo">{{ "Separar el stock por color" if modo == "compartido" else "Agregar colores con su stock" }}</h2>
+    <p class="dialogo__texto">Hay <strong>{{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }}</strong>. Repartilas entre los colores: la suma tiene que ser exactamente {{ p.stock }}, así no se crean ni se pierden unidades.</p>
+    {% if p.abiertos %}
+    <p class="acciones__bloqueo" data-separar-bloqueo>Hay {{ p.abiertos }} {{ "pedido abierto" if p.abiertos == 1 else "pedidos abiertos" }} con este producto (pendientes de pago, pagados o en preparación). Vas a poder separar el stock cuando se despachen, se entreguen, venzan o se cancelen.</p>
+    {% endif %}
+    <div data-editor-separar></div>
+    <p class="separar__suma" data-separar-suma role="status"></p>
+    <p class="formulario__error" data-separar-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-separar-volver>Volver</button>
+      <button class="boton boton--accion" type="submit" data-separar-confirmar {% if p.abiertos %}disabled{% endif %}>Separar el stock</button>
+    </div>
+  </form>
 </dialog>
 {% endif %}
 

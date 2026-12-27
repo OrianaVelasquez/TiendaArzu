@@ -12,11 +12,12 @@ from urllib.parse import unquote
 import config
 from models.medio import TextoAlternativo
 from models.pedido import CambioEstadoPanel, CostoEnvio, EnvioAceptado, NotaInterna
-from models.producto import CambioStock, ProductoCambios, ProductoNuevo
+from models.color import ColorPaleta
+from models.producto import CambioStock, CambioStockColores, ProductoCambios, ProductoNuevo, SepararStock
 from models.usuario import CambioPassword, Ingreso
 from panel.seguridad import (agente, borrar_cookie, destino_seguro, ip_cliente, origen_permitido,
                              poner_cookie, requiere_csrf, requiere_permiso, requiere_sesion)
-from servicios import acceso, auditoria, medios, panel_pedidos, productos
+from servicios import acceso, auditoria, colores, medios, panel_pedidos, productos
 from servicios import pedidos as servicio_pedidos
 
 router = APIRouter(prefix="/admin/api", tags=["panel"])
@@ -404,12 +405,41 @@ async def crear_producto(datos: ProductoNuevo, request: Request, sesion: dict = 
 
 
 @router.post("/productos/{referencia}/stock")
-async def stock_producto(referencia: str, datos: CambioStock, request: Request,
+async def stock_producto(referencia: str, datos: CambioStock | CambioStockColores, request: Request,
                          sesion: dict = Depends(requiere_permiso("productos"))):
     actual = await _producto(referencia)
     try:
-        actualizado = await productos.cambiar_stock(actual["_id"], anterior=datos.anterior, nuevo=datos.nuevo,
-                                                    **_contexto(request, sesion))
+        if isinstance(datos, CambioStockColores):
+            actualizado = await productos.cambiar_stock_colores(actual["_id"], datos.colores,
+                                                                **_contexto(request, sesion))
+        else:
+            actualizado = await productos.cambiar_stock(actual["_id"], anterior=datos.anterior, nuevo=datos.nuevo,
+                                                        **_contexto(request, sesion))
+    except productos.ProductoError as error:
+        raise _error_producto(error)
+    return await _respuesta_producto(actualizado)
+
+
+@router.post("/productos/{referencia}/separar")
+async def separar_stock(referencia: str, datos: SepararStock, request: Request,
+                        sesion: dict = Depends(requiere_permiso("productos"))):
+    """Pasar a stock por color: el reparto suma exactamente el stock que hay."""
+    actual = await _producto(referencia)
+    try:
+        actualizado = await productos.separar_stock(actual["_id"], datos, **_contexto(request, sesion))
+    except productos.ProductoError as error:
+        raise _error_producto(error)
+    return await _respuesta_producto(actualizado)
+
+
+@router.post("/productos/{referencia}/colores/{variante}/quitar")
+async def quitar_color(referencia: str, variante: str, request: Request,
+                       sesion: dict = Depends(requiere_permiso("productos"))):
+    actual = await _producto(referencia)
+    if productos.buscar_variante(actual, variante) is None:
+        raise HTTPException(status_code=404, detail="Ese color ya no está en este producto. Recargá la página.")
+    try:
+        actualizado = await productos.quitar_color(actual["_id"], variante, **_contexto(request, sesion))
     except productos.ProductoError as error:
         raise _error_producto(error)
     return await _respuesta_producto(actualizado)
@@ -448,6 +478,55 @@ async def editar_producto(referencia: str, datos: ProductoCambios, request: Requ
     except productos.ProductoError as error:
         raise _error_producto(error)
     return await _respuesta_producto(actualizado, cambios=len(cambios))
+
+
+# ---------------------------------------------------------------------------
+# Paleta de colores (etapa D2): solo una ayuda para elegir. Los productos
+# copian nombre y código, así que cambiarla no cambia productos ni pedidos.
+# ---------------------------------------------------------------------------
+def _error_color(error: colores.ColorError) -> HTTPException:
+    return HTTPException(status_code=error.estado, detail={"codigo": error.codigo, "mensaje": error.mensaje})
+
+
+def _color_id(referencia: str):
+    oid = productos.como_id(referencia)
+    if oid is None:
+        raise HTTPException(status_code=404, detail="Ese color ya no está en la paleta.")
+    return oid
+
+
+@router.get("/colores")
+async def listar_colores(todos: bool = False, sesion: dict = Depends(requiere_permiso("productos"))):
+    return {"colores": await colores.listar(incluir_inactivos=todos)}
+
+
+@router.post("/colores", status_code=201)
+async def crear_color(datos: ColorPaleta, request: Request, sesion: dict = Depends(requiere_permiso("productos"))):
+    try:
+        color = await colores.crear(datos.nombre, datos.hex, **_contexto(request, sesion))
+    except colores.ColorError as error:
+        raise _error_color(error)
+    return {"ok": True, "color": colores.publico(color)}
+
+
+@router.post("/colores/{referencia}/{accion}")
+async def activar_color(referencia: str, accion: Literal["activar", "desactivar"], request: Request,
+                        sesion: dict = Depends(requiere_permiso("productos"))):
+    try:
+        color = await colores.activar(_color_id(referencia), accion == "activar", **_contexto(request, sesion))
+    except colores.ColorError as error:
+        raise _error_color(error)
+    return {"ok": True, "color": colores.publico(color)}
+
+
+@router.post("/colores/{referencia}")
+async def editar_color(referencia: str, datos: ColorPaleta, request: Request,
+                       sesion: dict = Depends(requiere_permiso("productos"))):
+    try:
+        color = await colores.editar(_color_id(referencia), datos.nombre, datos.hex, **_contexto(request, sesion))
+    except colores.ColorError as error:
+        raise _error_color(error)
+    return {"ok": True, "color": colores.publico(color)}
 
 
 @router.get("/{resto:path}", include_in_schema=False)

@@ -10,8 +10,8 @@ from fastapi.templating import Jinja2Templates
 import config
 
 from panel.seguridad import destino_seguro, sesion_opcional
-from models.producto import CATEGORIAS, DESCRIPCION_MAXIMA, MAX_COLORES, MAX_IMAGENES
-from servicios import acceso, auditoria, medios, panel_pedidos, productos
+from models.producto import CATEGORIAS, DESCRIPCION_MAXIMA, MAX_COLORES, MAX_IMAGENES, NOMBRE_COLOR_MAXIMO
+from servicios import acceso, auditoria, colores, medios, panel_pedidos, productos
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 plantillas = Jinja2Templates(directory="templates/admin")
@@ -45,8 +45,7 @@ NAVEGACION = [
      "hijos": [
          {"clave": "categorias", "nombre": "Categorías", "permiso": "productos", "etapa": "D",
           "texto": "Vas a ordenar las categorías, cambiar su foto y su bajada, y ocultarlas sin borrarlas."},
-         {"clave": "colores", "nombre": "Colores", "permiso": "productos", "etapa": "D2",
-          "texto": "Vas a administrar la biblioteca de colores y el stock de cada variante."},
+         {"clave": "colores", "nombre": "Colores", "url": "/admin/colores", "permiso": "productos"},
      ]},
     {"clave": "contenido", "nombre": "Contenido", "grupo": True, "hijos": [
         {"clave": "portada", "nombre": "Portada", "permiso": "contenido", "etapa": "F",
@@ -252,10 +251,11 @@ async def lista_productos(request: Request, estado: str | None = None, q: str | 
                    pestanas=PESTANAS_PRODUCTOS, categorias=CATEGORIAS)
 
 
-def _formulario(request: Request, sesion: dict, permisos: set[str], p: dict | None, **extra):
+async def _formulario(request: Request, sesion: dict, permisos: set[str], p: dict | None, **extra):
     disponible, motivo = medios.disponible()
     return _pagina(request, sesion, "producto.html", "productos", p=p, categorias=CATEGORIAS,
                    max_imagenes=MAX_IMAGENES, max_colores=MAX_COLORES, max_descripcion=DESCRIPCION_MAXIMA,
+                   max_nombre_color=NOMBRE_COLOR_MAXIMO, paleta=await colores.listar(),
                    puede_eliminar="productos_eliminar" in permisos, puede_imagenes="imagenes" in permisos,
                    disponible=disponible, motivo=motivo, max_mb=config.IMAGEN_MAX_MB, **extra)
 
@@ -265,7 +265,7 @@ async def producto_nuevo(request: Request):
     sesion = await sesion_opcional(request)
     if sesion is None:
         return _al_ingreso(request)
-    return _formulario(request, sesion, _permisos(sesion, "productos"), None)
+    return await _formulario(request, sesion, _permisos(sesion, "productos"), None)
 
 
 @router.get("/productos/{referencia}")
@@ -278,7 +278,18 @@ async def producto(request: Request, referencia: str):
     if encontrado is None:
         raise HTTPException(status_code=404)
     pendientes = await productos.pedidos_pendientes(encontrado["_id"])
-    return _formulario(request, sesion, permisos, await productos.detalle_panel(encontrado), pendientes=pendientes)
+    return await _formulario(request, sesion, permisos, await productos.detalle_panel(encontrado),
+                             pendientes=pendientes)
+
+
+@router.get("/colores")
+async def paleta(request: Request):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    _permisos(sesion, "productos")
+    return _pagina(request, sesion, "colores.html", "colores", colores=await colores.listar(incluir_inactivos=True),
+                   max_nombre_color=NOMBRE_COLOR_MAXIMO)
 
 
 @router.get("/{clave}")

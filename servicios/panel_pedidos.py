@@ -321,7 +321,11 @@ async def buscar(referencia: str) -> dict | None:
     return await db.pedidos.find_one({"$and": [de_la_tienda(), condicion]})
 
 
-def _color(valor) -> dict | None:
+def _color(valor, variante: dict | None = None) -> dict | None:
+    if isinstance(variante, dict) and variante.get("nombre"):
+        # Pedidos con stock por color: el nombre y el código del momento de la compra
+        hexa = variante.get("hex") if COLOR_HEX.match(str(variante.get("hex") or "")) else None
+        return {"hex": hexa, "nombre": variante["nombre"]}
     if not valor:
         return None
     texto = str(valor).strip()
@@ -368,7 +372,7 @@ def detalle(p: dict) -> dict:
         items.append({
             "nombre": it.get("nombre") or "Producto sin nombre",
             "cantidad": it.get("cantidad"),
-            "color": _color(it.get("color")),
+            "color": _color(it.get("color"), it.get("variante")),
             "precio": precio,
             "subtotal": it.get("subtotal") if it.get("subtotal") is not None
                         else (precio * it.get("cantidad", 0) if precio is not None else None),
@@ -548,23 +552,34 @@ async def stock(momento: datetime | None = None) -> dict:
     `reservadas`: unidades apartadas por pedidos que esperan el pago. Ya están
     descontadas del stock; si el pedido vence o se cancela, vuelven.
     """
+    from servicios.productos import activa, variantes_de
     productos = await db.productos.find(
-        {"$and": [de_la_tienda(), {"estado": {"$ne": "archivado"}}]}, {"nombre": 1, "stock": 1, "fotos": 1, "imagenes": 1, "categoria": 1}).limit(1000).to_list()
+        {"$and": [de_la_tienda(), {"estado": {"$ne": "archivado"}}]},
+        {"nombre": 1, "stock": 1, "fotos": 1, "imagenes": 1, "categoria": 1, "variantes": 1}).limit(1000).to_list()
     apartadas = await (await db.pedidos.aggregate([
         {"$match": {"$and": [de_la_tienda(), {"estado": "pendiente_pago", "stock_estado": "reservado"}]}},
         {"$unwind": "$items"},
-        {"$group": {"_id": "$items.producto_id", "n": {"$sum": "$items.cantidad"}}},
+        {"$group": {"_id": {"p": "$items.producto_id", "v": "$items.variante.id"}, "n": {"$sum": "$items.cantidad"}}},
     ])).to_list()
-    reservadas = {str(a["_id"]): a["n"] for a in apartadas}
+    reservadas = {(str(a["_id"].get("p")), a["_id"].get("v")): a["n"] for a in apartadas}
 
-    def ficha(p):
-        return {"id": str(p["_id"]), "nombre": p.get("nombre") or "Producto sin nombre", "stock": int(p.get("stock") or 0),
-                "categoria": p.get("categoria"), "reservadas": reservadas.get(str(p["_id"]), 0)}
+    # Una ficha por producto, o una por color habilitado si el producto tiene stock por color
+    fichas = []
+    for p in productos:
+        base = {"id": str(p["_id"]), "nombre": p.get("nombre") or "Producto sin nombre", "categoria": p.get("categoria")}
+        colores = [v for v in variantes_de(p) if activa(v)]
+        if colores:
+            fichas += [{**base, "color": v.get("nombre"), "hex": v.get("hex"), "stock": int(v.get("stock") or 0),
+                        "reservadas": reservadas.get((base["id"], v["id"]), 0)} for v in colores]
+        elif not variantes_de(p):
+            fichas.append({**base, "color": None, "stock": int(p.get("stock") or 0),
+                           "reservadas": reservadas.get((base["id"], None), 0)})
 
-    orden = lambda f: (f["stock"], f["nombre"].lower())  # noqa: E731
-    sin_stock = sorted((ficha(p) for p in productos if int(p.get("stock") or 0) <= 0), key=orden)
-    bajo = sorted((ficha(p) for p in productos if 0 < int(p.get("stock") or 0) <= config.STOCK_BAJO), key=orden)
-    sin_fotos = sorted((ficha(p) for p in productos if not _tiene_fotos(p)), key=lambda f: f["nombre"].lower())
+    orden = lambda f: (f["stock"], f["nombre"].lower(), (f.get("color") or "").lower())  # noqa: E731
+    sin_stock = sorted((f for f in fichas if f["stock"] <= 0), key=orden)
+    bajo = sorted((f for f in fichas if 0 < f["stock"] <= config.STOCK_BAJO), key=orden)
+    sin_fotos = sorted(({"id": str(p["_id"]), "nombre": p.get("nombre") or "Producto sin nombre", "color": None}
+                        for p in productos if not _tiene_fotos(p)), key=lambda f: f["nombre"].lower())
     return {"total": len(productos), "sin_stock": sin_stock, "bajo": bajo, "sin_fotos": sin_fotos,
             "umbral": config.STOCK_BAJO}
 

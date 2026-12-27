@@ -65,8 +65,9 @@
         <span class="producto-fila__cat">{{ p.categoria_nombre }}{% if p.tipo %}, {{ p.tipo }}{% endif %}</span>
       </span>
       <span class="producto-fila__precio">{{ p.precio | pesos }}</span>
-      <span class="producto-fila__stock {% if p.stock == 0 %}es-agotado{% elif p.stock_bajo %}es-bajo{% endif %}">
-        {% if p.stock == 0 %}Sin stock{% else %}{{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }}{% endif %}
+      <span class="producto-fila__stock {% if p.stock_vendible == 0 %}es-agotado{% elif p.stock_bajo or p.hay_agotados %}es-bajo{% endif %}">
+        {% if p.stock_vendible == 0 %}Sin stock{% else %}{{ p.stock_vendible }} {{ "unidad" if p.stock_vendible == 1 else "unidades" }}{% endif %}
+        {% if p.colores_resumen %}<span class="producto-fila__colores">{{ p.colores_resumen }}</span>{% endif %}
       </span>
       {% if not p.principal %}<span class="producto-fila__aviso">Sin fotos</span>{% endif %}
     </a>

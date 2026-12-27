@@ -131,7 +131,7 @@
       <ul class="stock__lista" role="list">
         {% for prod in lista_stock[:8] %}
         <li class="stock__producto">
-          <a class="stock__nombre" href="/admin/productos/{{ prod.id }}">{{ prod.nombre }}</a>
+          <a class="stock__nombre" href="/admin/productos/{{ prod.id }}">{{ prod.nombre }}{% if prod.color %}<span class="stock__color">{% if prod.hex %}<svg class="muestra" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="{{ prod.hex }}"/></svg>{% endif %}{{ prod.color }}</span>{% endif %}</a>
           {% if clave != "sin_fotos" %}
           <span class="stock__dato">{{ prod.stock }} {{ "unidad" if prod.stock == 1 else "unidades" }}{% if prod.reservadas %}, {{ prod.reservadas }} reservada{{ "s" if prod.reservadas != 1 }}{% endif %}</span>
           {% endif %}
@@ -174,7 +174,7 @@
   <ul class="registro" role="list">
     {% for e in actividad %}
     <li class="registro__fila {% if e.accion in ('ingreso_fallido', 'ingreso_bloqueado', 'password_fallida') %}es-alerta{% endif %}">
-      <span class="registro__que">{{ e.texto }}{% if e.resumen %}: {% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% elif e.medio %}<a href="/admin/imagenes/{{ e.medio }}">{{ e.resumen }}</a>{% elif e.producto %}<a href="/admin/productos/{{ e.producto }}">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}{% endif %}</span>
+      <span class="registro__que">{{ e.texto }}{% if e.resumen %}: {% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% elif e.medio %}<a href="/admin/imagenes/{{ e.medio }}">{{ e.resumen }}</a>{% elif e.producto %}<a href="/admin/productos/{{ e.producto }}">{{ e.resumen }}</a>{% elif e.accion.startswith("color_") %}<a href="/admin/colores">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}{% endif %}</span>
       <span class="registro__cuando">{{ e.fecha | fecha }}</span>
     </li>
     {% endfor %}

@@ -43,7 +43,11 @@ $ {{ "{:,.0f}".format(valor or 0).replace(",", ".") }}
       <p class="pieza__cat">{{ p.categoria | capitalize }}{% if p.tipo %}, {{ p.tipo }}{% endif %}</p>
     </div>
   </a>
-  {% if p.colores %}
+  {% if p.variantes %}
+  <ul class="pieza__colores" aria-label="Colores disponibles">
+    {% for v in p.variantes %}{% set agotado = (v.stock or 0) <= 0 %}<li style="--c: {{ v.hex }}"{% if agotado %} class="es-agotado"{% endif %} title="{{ v.nombre }}{% if agotado %}, sin stock{% endif %}"><span class="solo-lectores">{{ v.nombre }}{% if agotado %}, sin stock{% endif %}</span></li>{% endfor %}
+  </ul>
+  {% elif p.colores %}
   <ul class="pieza__colores" aria-label="Colores disponibles">
     {% for c in p.colores %}<li style="--c: {{ c }}"><span class="solo-lectores">{{ c }}</span></li>{% endfor %}
   </ul>

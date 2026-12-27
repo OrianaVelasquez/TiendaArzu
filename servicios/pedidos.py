@@ -23,6 +23,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 import config
 from database import client, db
 from models.pedido import Pedido
+from servicios import productos as catalogo
 
 log = logging.getLogger("arzu.pedidos")
 
@@ -56,13 +57,35 @@ def ahora() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _cantidades_por_producto(items) -> Counter:
+def _cantidades_por_linea(items) -> Counter:
+    """Unidades por (producto, color). Color None: producto sin stock por color."""
     total = Counter()
     for it in items:
-        pid = it["producto_id"] if isinstance(it, dict) else it.producto_id
-        cant = it["cantidad"] if isinstance(it, dict) else it.cantidad
-        total[pid] += int(cant)
+        variante = it.get("variante") if isinstance(it.get("variante"), dict) else {}
+        total[(it["producto_id"], variante.get("id"))] += int(it["cantidad"])
     return total
+
+
+async def _devolver(pid: str, variante_id: str | None, cantidad: int, session) -> None:
+    """Devuelve stock de un pedido que se cancela o vence.
+
+    Con color: vuelve a ese color (y al total, en la misma operación), aunque el
+    color esté deshabilitado. No lo vuelve a habilitar: esas unidades no se venden
+    hasta que alguien lo habilite a mano desde el panel.
+    """
+    oid = ObjectId(pid)
+    if variante_id:
+        resultado = await db.productos.update_one(
+            {"_id": oid, "variantes.id": variante_id},
+            {"$inc": {"variantes.$[v].stock": cantidad, "stock": cantidad}},
+            array_filters=[{"v.id": variante_id}], session=session)
+    else:
+        resultado = await db.productos.update_one(
+            {"_id": oid, "variantes.0": {"$exists": False}}, {"$inc": {"stock": cantidad}}, session=session)
+    if resultado.matched_count == 0 and await db.productos.count_documents({"_id": oid}, session=session):
+        # No debería pasar: quitar un color o separar el stock se bloquean con pedidos abiertos.
+        # Antes que desincronizar el total, no se devuelve y queda registrado.
+        log.error("No se pudo devolver %s unidades del producto %s (color %s)", cantidad, pid, variante_id)
 
 
 async def siguiente_numero(session=None) -> str:
@@ -79,6 +102,28 @@ async def siguiente_numero(session=None) -> str:
 # ---------------------------------------------------------------------------
 # Crear pedido (reserva de stock)
 # ---------------------------------------------------------------------------
+def _sin_reserva(actual: dict | None, variante_id: str | None) -> HTTPException:
+    """Por qué no se pudo reservar (la transacción se aborta: nada queda descontado)."""
+    if actual is None:
+        return HTTPException(status_code=404, detail="Producto no encontrado")
+    nombre = actual.get("nombre") or "Un producto"
+    if actual.get("estado") in ("borrador", "archivado"):
+        return HTTPException(status_code=409, detail=f"{nombre} ya no está disponible en la tienda.")
+    if variante_id:
+        variante = catalogo.buscar_variante(actual, variante_id)
+        if variante is None or not catalogo.activa(variante):
+            return HTTPException(status_code=409, detail=(
+                f"El color elegido de {nombre} ya no está disponible. Elegí otro color o quitalo del carrito."))
+        nombre = f"{nombre} ({variante.get('nombre')})"
+        quedan = max(0, int(variante.get("stock") or 0))
+    else:
+        if catalogo.tiene_variantes(actual):
+            return HTTPException(status_code=422, detail=f"Elegí un color para {nombre}.")
+        quedan = max(0, int(actual.get("stock") or 0))
+    return HTTPException(status_code=409, detail=(f"{nombre} se quedó sin stock." if quedan == 0
+                                                  else f"No hay stock suficiente de {nombre}: quedan {quedan}."))
+
+
 def _total_distinto(detalle: str, total: float) -> HTTPException:
     return HTTPException(status_code=409, detail={
         "codigo": "total_cambio", "mensaje": detalle, "total": total})
@@ -103,7 +148,7 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
     for it in datos.items:
         if not ObjectId.is_valid(it.producto_id):
             raise HTTPException(status_code=422, detail="Id inválido")
-    cantidades = _cantidades_por_producto(datos.items)
+    ids = list(dict.fromkeys(ObjectId(it.producto_id) for it in datos.items))
 
     async def operacion(session):
         if clave:
@@ -111,49 +156,68 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
             if existente:
                 return existente
 
-        # 1. Reservar: descuenta sólo si alcanza (atómico por producto)
+        # 1. Qué color se compra en cada línea. Nunca se elige otro por su cuenta:
+        #    si el color ya no está, se avisa y la persona actualiza su carrito.
+        documentos = {str(p["_id"]): p for p in await db.productos.find({"_id": {"$in": ids}}, session=session).to_list()}
+        elegidas = []
+        for it in datos.items:
+            p = documentos.get(it.producto_id)
+            if p is None:
+                raise HTTPException(status_code=404, detail="Producto no encontrado")
+            variante, codigo, mensaje = catalogo.resolver_variante(p, it.variante_id, it.color)
+            if codigo:
+                raise HTTPException(status_code=409 if codigo == "color" else 422, detail=mensaje)
+            elegidas.append(variante)
+        cantidades = Counter()
+        for it, variante in zip(datos.items, elegidas):
+            cantidades[(it.producto_id, variante["id"] if variante else None)] += it.cantidad
+
+        # 2. Reservar: descuenta sólo si alcanza, atómico por producto o por color.
+        #    Con color: ese color (habilitado) y el total, en la misma operación.
         productos = {}
-        for pid, cantidad in cantidades.items():
+        for (pid, vid), cantidad in cantidades.items():
             # Solo productos publicados (los viejos no tienen estado: cuentan como publicados)
-            producto = await db.productos.find_one_and_update(
-                {"_id": ObjectId(pid), "stock": {"$gte": cantidad}, "estado": {"$nin": ["borrador", "archivado"]}},
-                {"$inc": {"stock": -cantidad}},
-                session=session,
-            )
+            filtro = {"_id": ObjectId(pid), "estado": {"$nin": ["borrador", "archivado"]}}
+            opciones = {}
+            if vid:
+                filtro["variantes"] = {"$elemMatch": {"id": vid, "activa": {"$ne": False}, "stock": {"$gte": cantidad}}}
+                cambio = {"$inc": {"variantes.$[v].stock": -cantidad, "stock": -cantidad}}
+                opciones["array_filters"] = [{"v.id": vid}]
+            else:
+                filtro.update({"stock": {"$gte": cantidad}, "variantes.0": {"$exists": False}})
+                cambio = {"$inc": {"stock": -cantidad}}
+            producto = await db.productos.find_one_and_update(filtro, cambio, session=session, **opciones)
             if producto is None:
-                actual = await db.productos.find_one({"_id": ObjectId(pid)}, session=session)
-                if actual is None:
-                    raise HTTPException(status_code=404, detail="Producto no encontrado")
-                if actual.get("estado") in ("borrador", "archivado"):
-                    raise HTTPException(status_code=409, detail=(
-                        f"{actual.get('nombre') or 'Un producto'} ya no está disponible en la tienda."))
-                quedan = max(0, int(actual.get("stock") or 0))
-                nombre = actual.get("nombre") or "Un producto"
-                detalle = (f"{nombre} se quedó sin stock." if quedan == 0
-                           else f"No hay stock suficiente de {nombre}: quedan {quedan}.")
-                raise HTTPException(status_code=409, detail=detalle)   # aborta: nada queda descontado
+                raise _sin_reserva(await db.productos.find_one({"_id": ObjectId(pid)}, session=session), vid)
             productos[pid] = producto
 
         if validar_colores:
-            for it in datos.items:
+            # Productos anteriores con colores compartidos: el color tiene que ser uno de los suyos
+            for it, variante in zip(datos.items, elegidas):
+                if variante is not None:
+                    continue
                 colores = [str(c).strip().lower() for c in productos[it.producto_id].get("colores") or []]
                 if it.color and colores and it.color.strip().lower() not in colores:
                     nombre = productos[it.producto_id].get("nombre") or "un producto"
                     raise HTTPException(status_code=422, detail=f"El color elegido para {nombre} no está disponible.")
 
-        # 2. Foto del momento de la compra: nombre y precio de la base
+        # 3. Foto del momento de la compra: nombre, precio y color de la base
         items, total = [], 0
-        for it in datos.items:
+        for it, variante in zip(datos.items, elegidas):
             p = productos[it.producto_id]
             precio = p["precio"]
-            items.append({
+            item = {
                 "producto_id": it.producto_id,
                 "cantidad": it.cantidad,
-                "color": it.color,
+                "color": variante["hex"] if variante else it.color,
                 "nombre": p.get("nombre"),
                 "precio_unitario": precio,
                 "subtotal": precio * it.cantidad,
-            })
+            }
+            if variante:
+                # Copia: queda igual aunque después se renombre, se cambie o se quite el color
+                item["variante"] = catalogo.copia_variante(variante)
+            items.append(item)
             total += precio * it.cantidad
 
         subtotal = total
@@ -314,10 +378,9 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
             raise HTTPException(status_code=409, detail="El pedido cambió mientras se actualizaba. Probá de nuevo.")
 
         if devolver:
-            for pid, cantidad in _cantidades_por_producto(pedido.get("items", [])).items():
+            for (pid, vid), cantidad in _cantidades_por_linea(pedido.get("items", [])).items():
                 if ObjectId.is_valid(pid):
-                    await db.productos.update_one({"_id": ObjectId(pid)}, {"$inc": {"stock": cantidad}},
-                                                  session=session)
+                    await _devolver(pid, vid, cantidad, session)
         anterior["estado"] = actual
         return actualizado, True
 

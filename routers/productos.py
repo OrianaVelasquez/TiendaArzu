@@ -9,12 +9,19 @@ igual que /pedidos. Toda escritura queda en Actividad con origen "api".
 - PUT edita todo menos el stock y el estado. `fotos` es de solo lectura: las
   fotos se asignan con `imagenes` (ids de la biblioteca).
 - PATCH /{id}/stock cambia el stock solo si sigue siendo el que se vio.
+  Con colores (etapa D2): {"colores": [{"id", "anterior", "nuevo"}, ...]},
+  todo junto o nada.
 - DELETE archiva (no borra): el borrado definitivo es solo de la dueña, desde el panel.
+
+Colores (etapa D2): POST acepta `variantes` (nombre, código y stock de cada
+color); PUT acepta `variantes` sin stock (los colores existentes por su id,
+los nuevos sin id y con `stock_inicial`). Separar el stock compartido y
+quitar un color se hacen desde el panel.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from models.producto import CambioStock, ProductoCambios, ProductoNuevo
+from models.producto import CambioStock, CambioStockColores, ProductoCambios, ProductoNuevo
 from security import usuario_con_permiso
 from servicios import productos as servicio
 
@@ -85,9 +92,15 @@ async def editar(producto_id: str, producto: ProductoCambios, request: Request,
 
 
 @router.patch("/{producto_id}/stock")
-async def stock(producto_id: str, cambio: CambioStock, request: Request, usuario: dict = Depends(puede_productos)):
+async def stock(producto_id: str, cambio: CambioStock | CambioStockColores, request: Request,
+                usuario: dict = Depends(puede_productos)):
     actual = await _producto(producto_id)
     try:
+        if isinstance(cambio, CambioStockColores):
+            actualizado = await servicio.cambiar_stock_colores(actual["_id"], cambio.colores, usuario=usuario,
+                                                               **_contexto(request))
+            return {"stock": int(actualizado.get("stock") or 0),
+                    "colores": {v["id"]: int(v.get("stock") or 0) for v in servicio.variantes_de(actualizado)}}
         actualizado = await servicio.cambiar_stock(actual["_id"], anterior=cambio.anterior, nuevo=cambio.nuevo,
                                                    usuario=usuario, **_contexto(request))
     except servicio.ProductoError as error:

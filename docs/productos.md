@@ -12,7 +12,9 @@ Las capas están separadas: las rutas revisan **quién** pide algo (sesión, tok
 revisa **qué** se manda (tipos y límites) y el servicio decide **si se puede** (estado, versión, stock, fotos)
 y lo registra en Actividad. El panel y la API usan el mismo servicio, así que siguen las mismas reglas.
 
-Las variantes por color con stock propio llegan en D2; la gestión de categorías, más adelante.
+Desde la etapa D2 un producto puede tener **colores con su propio stock** (variantes) y hay una **paleta**
+de colores para elegirlos: está todo en [`docs/sistema-colores-variantes.md`](sistema-colores-variantes.md).
+La gestión de categorías llega más adelante.
 
 ## Gestión de productos
 
@@ -138,6 +140,12 @@ API (`origen: "api"`):
 | `producto_archivado` | Archivó un producto | nombre |
 | `producto_restaurado` | Restauró un producto archivado | nombre |
 | `producto_eliminado` | Borró un producto del todo | nombre (sin enlace: el producto ya no existe) |
+| `producto_colores` | Cambió los colores de un producto | cada cambio: agregado (con su stock), nombre, código, habilitado/deshabilitado, orden |
+| `producto_color_quitado` | Quitó un color de un producto | color, id y código |
+| `producto_stock_separado` | Separó el stock por color | stock, colores compartidos anteriores y reparto |
+| `color_creado`, `color_editado`, `color_desactivado`, `color_activado` | Paleta de colores | nombre y código (antes y después al editar) |
+
+`producto_stock` en un producto con colores lleva `colores: [{id, color, antes, despues}]` además del total.
 
 Una edición que no cambia nada no se registra.
 
@@ -156,8 +164,12 @@ API con token (`Authorization: Bearer …`):
 |---|---|---|
 | `POST /productos/` | Sin auditoría, `fotos` libres | 201 `{id}`. Las fotos van en `imagenes` (ids de la biblioteca); `fotos` se rechaza. Acepta `stock` y `estado` (`publicado` o `borrador`). |
 | `PUT /productos/{id}` | Reemplazaba campos, incluido el stock | Cambia solo lo enviado. **Rechaza `stock`, `estado` y `fotos`** (422). Acepta `version` opcional para detectar conflictos. Responde `{mensaje, version}`. |
-| `PATCH /productos/{id}/stock` | No existía | Cuerpo `{anterior, nuevo}`. Responde `{stock}`, o 409 `stock_cambio`. |
+| `PATCH /productos/{id}/stock` | No existía | Cuerpo `{anterior, nuevo}`. Responde `{stock}`, o 409 `stock_cambio`. En productos con colores (D2): cuerpo `{colores: [{id, anterior, nuevo}]}`, responde `{stock, colores: {id: stock}}`; el cuerpo simple → 409 `stock_por_color`. |
 | `DELETE /productos/{id}` | Borraba el documento | **Archiva** (204). El borrado definitivo solo existe en el panel. |
+
+Desde D2, `POST /productos/` acepta `variantes: [{nombre, hex, stock, activa}]` (sin `stock` general) y
+rechaza `colores` en productos nuevos; la respuesta pública suma `variantes` (solo los colores habilitados,
+con su stock) y `stock` pasa a ser lo que se puede vender. Detalle en `docs/sistema-colores-variantes.md`.
 
 En la respuesta pública, `fotos` se **calcula**: primero las de la biblioteca y después las direcciones
 anteriores que sean seguras. Por eso la API la trata como de solo lectura.
@@ -176,6 +188,9 @@ No hay migración: los productos existentes funcionan sin tocarlos.
   o `https://`, sin espacios ni barras invertidas). En el panel aparecen aparte como «Fotos anteriores» y se
   pueden quitar, pero no agregar. El importador de `static/fotos/` no se usa en esta etapa.
 - **Pedidos**: guardan `producto_id` como texto y el nombre y precio del momento; nada de esto cambia.
+- **Colores compartidos** (`colores` con un solo `stock`): siguen funcionando igual. Al editarlos solo se
+  pueden quitar colores; para tener stock por color se usa «Separar el stock por color». No hay migración
+  automática.
 
 ## Índices
 
@@ -186,10 +201,12 @@ sobre la base que indique `MONGODB_DB`:
 |---|---|---|---|---|
 | `catalogo` | `productos` | `tienda_id` ↑, `estado` ↑, `categoria` ↑ | Compuesto; no único; no disperso | Listar el catálogo de la tienda y las pestañas del panel, filtrando por tienda, estado y categoría. |
 | `por_foto` | `productos` | `imagenes.medio_id` ↑ | Multiclave (un producto con 3 fotos aporta 3 entradas); disperso (`sparse`) | Encontrar rápido qué productos usan una foto: «Dónde se usa» y el control antes de mandarla a la papelera. |
+| `nombre_unico` (D2) | `colores` | `tienda_id` ↑, `clave` ↑ | **Único** | Que la paleta no tenga dos colores con el mismo nombre (sin distinguir mayúsculas, tildes ni espacios). Lo crea `servicios.colores.asegurar_indices()`. |
 
 Cómo se comportan:
 
-- **No modifican documentos** ni pueden fallar por los datos existentes: ninguno es único.
+- **No modifican documentos** ni pueden fallar por los datos existentes: `catalogo` y `por_foto` no son
+  únicos, y `nombre_unico` está en la colección `colores`, nueva y vacía en la base real.
 - `catalogo` incluye también los productos sin `tienda_id` o sin `estado`, con esos campos como `null`.
   `por_foto` deja fuera los productos sin `imagenes`, que no hace falta buscar por foto.
 - Crearlos es **idempotente**: si ya existen igual, MongoDB no hace nada. Si existiera otro índice con el
@@ -204,5 +221,6 @@ Cómo se comportan:
 
 ## Pruebas
 
-`python -m pruebas.probar_panel_productos` (154 verificaciones) usa una base `arzu_pruebas_…` y una carpeta
+`python -m pruebas.probar_panel_productos` (156 verificaciones; las de colores, en
+`pruebas/probar_panel_variantes.py`) usa una base `arzu_pruebas_…` y una carpeta
 temporal que se borran al terminar, y comprueba que `mi_tienda` y `static/fotos/` no cambien.

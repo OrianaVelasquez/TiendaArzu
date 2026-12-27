@@ -184,12 +184,16 @@ async def main():
     ]:
         comprobar(f"modelo: rechaza {nombre}", invalido(ProductoNuevo, {**BASICO, **cambios}) is not None)
     datos = ProductoNuevo(**{**BASICO, "nombre": "  Aros \x00 Sol\t ", "categoria": "Collar", "tipo": "  ",
-                             "colores": ["#D4AF37", "#d4af37", "#FFF"], "precio": 1234.567,
-                             "descripcion": "Línea 1\r\n\r\n\r\n\r\nLínea\x07 2  "})
-    comprobar("modelo: limpia el nombre, normaliza la categoría y los colores",
+                             "precio": 1234.567, "descripcion": "Línea 1\r\n\r\n\r\n\r\nLínea\x07 2  "})
+    comprobar("modelo: limpia el nombre y normaliza la categoría",
               datos.nombre == "Aros Sol" and datos.categoria == "collares" and datos.tipo is None
-              and datos.colores == ["#d4af37", "#fff"] and datos.precio == 1234.57,
-              datos.model_dump())
+              and datos.precio == 1234.57, datos.model_dump())
+    # D2: un producto nuevo no usa colores compartidos (van en «variantes», con su stock)
+    comprobar("modelo: un producto nuevo con colores compartidos se rechaza",
+              invalido(ProductoNuevo, {**BASICO, "colores": ["#d4af37"]}) is not None)
+    cambios = ProductoCambios(**{**BASICO, "version": 1, "colores": ["#D4AF37", "#d4af37", "#FFF"]})
+    comprobar("modelo: al editar un producto anterior, normaliza sus colores",
+              cambios.colores == ["#d4af37", "#fff"], cambios.model_dump())
     comprobar("modelo: la descripción conserva saltos de línea, sin caracteres de control",
               datos.descripcion == "Línea 1\n\nLínea 2", repr(datos.descripcion))
     comprobar("modelo: editar no acepta stock", invalido(ProductoCambios, {**BASICO, "stock": 9}) is not None)
@@ -229,10 +233,12 @@ async def main():
 
         # ================================================== 3. API: crear
         r = await tienda.post("/productos/", headers=DUENA, json={
-            **BASICO, "nombre": "Aros API", "stock": 4, "colores": ["#c0c0c0"], "imagenes": [i1, i2],
+            **BASICO, "nombre": "Aros API", "stock": 4, "imagenes": [i1, i2],
             "descripcion": "Tejidos a mano."})
         comprobar("API: la dueña crea un producto → 201 con su id", r.status_code == 201 and "id" in r.json(), r.text)
         id_api = r.json()["id"]
+        # Como un producto anterior a D2: colores compartidos (no se pueden crear así)
+        await db.productos.update_one({"_id": ObjectId(id_api)}, {"$set": {"colores": ["#c0c0c0"]}})
         doc = await db.productos.find_one({"_id": ObjectId(id_api)})
         comprobar("…se guarda publicado, con tienda, versión 1 y las fotos como referencias de la biblioteca",
                   doc["estado"] == "publicado" and doc["tienda_id"] == config.TIENDA_ID and doc["version"] == 1
@@ -263,7 +269,7 @@ async def main():
         r = await tienda.get(f"/productos/{id_api}")
         publico = r.json()
         comprobar("tienda: GET /productos/{id} devuelve solo los campos públicos",
-                  set(publico) == {"_id", "nombre", "categoria", "tipo", "precio", "colores", "fotos", "stock", "descripcion"},
+                  set(publico) == {"_id", "nombre", "categoria", "tipo", "precio", "colores", "variantes", "fotos", "stock", "descripcion"},
                   sorted(publico))
         comprobar("…con las fotos de la biblioteca en la versión de 1280 px, en orden",
                   len(publico["fotos"]) == 2 and all(f.startswith("/media/") and f.endswith("-1280.webp") for f in publico["fotos"])
@@ -386,10 +392,11 @@ async def main():
 
         r = await ce.post("/admin/api/productos", headers=he, json={
             "nombre": "Pulsera <script>alert(1)</script>", "categoria": "pulseras", "precio": 2500, "stock": 2,
-            "colores": ["#ffffff"], "imagenes": [i3], "estado": "borrador", "descripcion": "Con cierre."})
+            "imagenes": [i3], "estado": "borrador", "descripcion": "Con cierre."})
         comprobar("panel: el editor crea un borrador → 201", r.status_code == 201, r.text[:200])
         pid = r.json()["producto"]["id"]
         version = r.json()["producto"]["version"]
+        await db.productos.update_one({"_id": ObjectId(pid)}, {"$set": {"colores": ["#ffffff"]}})
         evento = await db.auditoria.find_one({"accion": "producto_creado", "detalle.producto": pid})
         comprobar("…queda en Actividad con origen panel y el id interno del editor",
                   evento and evento["origen"] == "panel" and evento["usuario_id"] == id_editor and evento["ip"] == "127.0.0.2")

@@ -47,7 +47,7 @@ const normalizar = (t) => String(t ?? "").toLowerCase().normalize("NFD").replace
 
 function coincideBusqueda(p, q) {
   if (!q) return true;
-  const texto = normalizar([p.nombre, p.categoria, nombreCategoria(p.categoria), p.tipo, ...(p.colores || []).map(nombreColor)].join(" "));
+  const texto = normalizar([p.nombre, p.categoria, nombreCategoria(p.categoria), p.tipo, ...(p.colores || []).map(nombreColor), ...(p.variantes || []).map((v) => v.nombre)].join(" "));
   return normalizar(q).split(/\s+/).filter(Boolean).every((palabra) => texto.includes(palabra));
 }
 

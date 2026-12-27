@@ -16,7 +16,7 @@
       <tbody>
         {% for e in eventos %}
         <tr class="{% if e.accion in ('ingreso_fallido', 'ingreso_bloqueado', 'password_fallida') %}es-alerta{% endif %}">
-          <td>{{ e.texto }}{% if e.origen == "api" %} <span class="tabla__nota">(API)</span>{% endif %}{% if e.resumen %}<span class="tabla__nota tabla__nota--linea">{% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% elif e.medio %}<a href="/admin/imagenes/{{ e.medio }}">{{ e.resumen }}</a>{% elif e.producto %}<a href="/admin/productos/{{ e.producto }}">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}</span>{% endif %}</td>
+          <td>{{ e.texto }}{% if e.origen == "api" %} <span class="tabla__nota">(API)</span>{% endif %}{% if e.resumen %}<span class="tabla__nota tabla__nota--linea">{% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% elif e.medio %}<a href="/admin/imagenes/{{ e.medio }}">{{ e.resumen }}</a>{% elif e.producto %}<a href="/admin/productos/{{ e.producto }}">{{ e.resumen }}</a>{% elif e.accion.startswith("color_") %}<a href="/admin/colores">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}</span>{% endif %}</td>
           <td>{{ e.usuario or "" }}</td>
           <td class="tabla__fecha">{{ e.fecha | fecha }}</td>
           <td class="tabla__desde">{{ e.ip or "" }}</td>

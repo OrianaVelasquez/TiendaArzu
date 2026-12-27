@@ -52,7 +52,9 @@ let guardandoPropio = false;   // el resumen actualiza el carrito: no volver a p
    Productos del carrito (sólo lo que el servidor necesita)
    --------------------------------------------------------------------------- */
 function itemsDelCarrito() {
-  return leerCarrito().map((i) => ({ producto_id: i.producto_id, cantidad: i.cantidad, color: i.color ?? null }));
+  return leerCarrito().map((i) => ({
+    producto_id: i.producto_id, variante_id: i.variante_id || null, cantidad: i.cantidad, color: i.color ?? null,
+  }));
 }
 
 const metodoElegido = () => nodos.form.elements.metodo.value || null;
@@ -66,8 +68,11 @@ function lineaResumen(linea, { cargando = false } = {}) {
     no_existe: "Ya no está en la tienda.",
     sin_stock: "Se quedó sin stock.",
     stock_insuficiente: `Quedan ${linea.stock}. Ajustá la cantidad.`,
-    color: "Ese color ya no está disponible.",
+    color: "Ese color ya no está disponible. Elegí otro o quitalo del carrito.",
+    elegir_color: "Falta elegir el color.",
+    sin_colores: "Esta pieza ya no tiene colores para elegir.",
   }[linea.motivo];
+  const nombreDelColor = linea.variante?.nombre || (linea.color ? nombreColor(linea.color) : "");
   return el("li", { class: `linea${problema ? " linea--problema" : ""}${cargando ? " linea--cargando" : ""}` },
     el("div", { class: "linea__foto" },
       linea.foto ? el("img", { src: linea.foto, alt: "", loading: "lazy" }) : sinFoto(linea)),
@@ -75,7 +80,7 @@ function lineaResumen(linea, { cargando = false } = {}) {
       el("p", { class: "linea__nombre" }, linea.nombre || "Producto"),
       el("p", { class: "linea__detalle" },
         linea.color && colorValido(linea.color)
-          ? el("span", { class: "linea__color" }, el("span", { style: `--c:${linea.color}`, "aria-hidden": "true" }), nombreColor(linea.color))
+          ? el("span", { class: "linea__color" }, el("span", { style: `--c:${linea.color}`, "aria-hidden": "true" }), nombreDelColor)
           : null,
         el("span", {}, `${linea.cantidad} × ${linea.precio_unitario != null ? formatearPrecio(linea.precio_unitario) : "—"}`)),
     ),
@@ -131,20 +136,26 @@ function pintarResumen() {
   }
 }
 
-// Actualiza el carrito guardado con los datos reales (precio, nombre, foto, stock)
+// Actualiza el carrito guardado con los datos reales (precio, nombre, foto, stock).
+// Las líneas van en el mismo orden que el carrito. Un color sólo se completa
+// cuando el servidor lo identificó (carritos anteriores); nunca se cambia por otro.
 function actualizarCarritoLocal() {
   if (!resumen) return;
-  const porId = new Map(resumen.items.filter((l) => l.nombre).map((l) => [l.producto_id, l]));
   const carrito = leerCarrito();
+  if (resumen.items.length !== carrito.length) return;
   let cambio = false;
-  for (const item of carrito) {
-    const l = porId.get(item.producto_id);
-    if (!l) continue;
-    if (item.precio !== l.precio_unitario || item.stock !== l.stock || item.nombre !== l.nombre) {
-      Object.assign(item, { precio: l.precio_unitario, nombre: l.nombre, foto: l.foto, stock: l.stock });
-      cambio = true;
+  carrito.forEach((item, i) => {
+    const l = resumen.items[i];
+    if (!l || l.producto_id !== item.producto_id || !l.nombre) return;
+    const datos = { precio: l.precio_unitario, nombre: l.nombre, foto: l.foto };
+    if (l.stock != null) datos.stock = l.stock;
+    if (l.variante && l.variante_id && (!item.variante_id || item.variante_id === l.variante_id)) {
+      Object.assign(datos, { variante_id: l.variante_id, variante: { nombre: l.variante.nombre, hex: l.variante.hex }, color: l.variante.hex });
     }
-  }
+    for (const [k, v] of Object.entries(datos)) {
+      if (JSON.stringify(item[k]) !== JSON.stringify(v)) { item[k] = v; cambio = true; }
+    }
+  });
   if (!cambio) return;
   guardandoPropio = true;
   guardarCarrito(carrito);
@@ -392,14 +403,17 @@ nodos.form.addEventListener("submit", async (e) => {
       if (error.detalle?.codigo === "total_cambio") {
         errorGeneral(`Cambió el precio de algún producto. El total ahora es ${formatearPrecio(resumen?.total)}: revisalo y volvé a confirmar.`);
       } else {
-        errorGeneral(`${error.message} Quitalo o ajustá la cantidad para seguir.`, { carrito: true });
+        // Los avisos de color ya dicen qué hacer; los de stock, se completan
+        const deColor = /color/i.test(error.message || "");
+        errorGeneral(deColor ? error.message : `${error.message} Quitalo o ajustá la cantidad para seguir.`, { carrito: true });
       }
     } else if (error.estado === 404) {
       await cargarResumen();
       errorGeneral("Uno de los productos ya no existe en la tienda.", { carrito: true });
     } else if (error.estado === 422) {
       const enCampos = marcarErroresServidor(error.detalle);
-      errorGeneral(enCampos ? "Revisá los datos marcados." : error.message);
+      if (!enCampos) await cargarResumen();   // p. ej. falta elegir un color
+      errorGeneral(enCampos ? "Revisá los datos marcados." : error.message, { carrito: !enCampos && resumen?.listo === false });
     } else if (error.estado === 0) {
       errorGeneral("Se cortó la conexión. Probá de nuevo: si el pedido ya había llegado, no se va a duplicar.");
     } else {

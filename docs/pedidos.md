@@ -11,7 +11,7 @@ Este documento explica cómo funcionan los pedidos desde la etapa 1. El código 
 | `creado`, `actualizado` | Fecha de creación y del último cambio (UTC). |
 | `comprador` | `nombre`, `telefono`, `email` (opcional), `dni` (opcional). |
 | `nombre`, `telefono` | Copias en la raíz del documento. Se mantienen para que nada de lo anterior se rompa. |
-| `items` | Cada ítem guarda `nombre`, `precio_unitario` y `subtotal` **del momento de la compra**. Si después cambia el precio del producto, el pedido no cambia. |
+| `items` | Cada ítem guarda `nombre`, `precio_unitario` y `subtotal` **del momento de la compra**. Si después cambia el precio del producto, el pedido no cambia. En productos con stock por color (etapa D2), además `variante: {id, nombre, hex}`: una copia del color elegido, que no cambia si después se renombra, se cambia el código o se quita ese color; `color` lleva el mismo código. |
 | `total` | Suma de los subtotales, calculada en el servidor. |
 | `estado` | Ver la sección de estados. |
 | `stock_estado` | Qué pasó con el stock de este pedido (ver más abajo). |
@@ -58,6 +58,26 @@ El cambio de estado se hace desde el panel (ver «Panel de pedidos») o con
   mano). Cuando haya pago en línea conviene bajarlo, por ejemplo a 30.
 - **Devolución única:** cancelar o vencer devuelve el stock una sola vez, aunque lleguen varias
   órdenes a la vez (se probó con 5 cancelaciones y 3 barridos simultáneos).
+
+### Stock por color (etapa D2)
+
+- **Reserva:** en un producto con colores, cada línea dice qué color (`variante_id`). Se descuenta
+  de ese color y del total del producto **en la misma operación**, con la condición de que el
+  color esté habilitado y tenga `stock >= cantidad`. Varias líneas del mismo color se suman antes
+  de reservar. Sigue siendo todo o nada: si un color no alcanza, no se descuenta ningún otro.
+- **Nunca se reemplaza un color.** Si el color ya no está (deshabilitado o quitado) → 409 «El
+  color elegido de X ya no está disponible. Elegí otro color o quitalo del carrito.». Si falta
+  elegirlo → 422 «Elegí un color para X.». La persona actualiza su carrito.
+- **Carritos anteriores** que solo guardaron el código del color: se aceptan solo si ese código
+  es exactamente el de **un único** color habilitado del producto. Si lo comparten dos colores,
+  o es de uno deshabilitado, se pide elegir.
+- **Devolución:** al cancelar o vencer, las unidades vuelven a **ese color** (por su id) y al
+  total, aunque el color esté deshabilitado. No se vuelve a habilitar: esas unidades no se venden
+  hasta que alguien lo habilite desde el panel. Si el color no existiera, no se devuelve nada y
+  queda un error en el registro, antes que desincronizar el total (quitar un color con pedidos
+  abiertos está bloqueado, así que no debería pasar).
+- **Pedidos abiertos** para estas reglas: `pendiente_pago`, `pagado` y `preparando` (los tres
+  pueden cancelarse y devolver stock).
 
 ## Reintentos (idempotencia)
 
@@ -132,7 +152,9 @@ modelos `CambioEstadoPanel` y `NotaInterna` rechazan cualquier campo extra (`ext
   es la primera entrada `pagado` del historial; si no la tiene, la de creación. Un pedido pagado y
   después cancelado no cuenta.
 - **Reservas por vencer:** `pendiente_pago` con reserva que vence dentro de `RESERVA_AVISO_HORAS`.
-- **Stock bajo:** productos con `STOCK_BAJO` unidades o menos (2 por defecto) y más de cero.
+- **Stock bajo:** productos con `STOCK_BAJO` unidades o menos (2 por defecto) y más de cero. En
+  productos con stock por color, el aviso es **por color** («Aros Trío · Negro»); los colores
+  deshabilitados no avisan.
 - **Sin fotos:** productos cuya lista `fotos` está vacía o solo tiene textos en blanco.
 - Las unidades reservadas por pedidos sin pagar ya están descontadas del stock; el tablero las
   informa junto al producto.
@@ -179,4 +201,4 @@ Se crean solos al arrancar el servidor (`asegurar_indices`):
 Usa una base temporal `arzu_pruebas_<aleatorio>` que se borra al terminar, y nunca `mi_tienda`.
 Cubre el contrato anterior, las validaciones, la reserva todo o nada, la carrera por la última
 unidad, la idempotencia, las transiciones, la cancelación concurrente, el vencimiento y la
-migración.
+migración. Las reglas por color están en `pruebas/probar_panel_variantes.py`.

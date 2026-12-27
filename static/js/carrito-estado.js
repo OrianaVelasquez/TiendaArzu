@@ -1,6 +1,7 @@
 // Estado del carrito en localStorage (clave "carrito", igual que la versión anterior).
-// Cada ítem: { producto_id, nombre, precio, color, cantidad, foto, stock }
-// Al enviar el pedido sólo se mandan producto_id, cantidad y color (contrato de la API).
+// Cada ítem: { producto_id, variante_id, variante: {nombre, hex}, nombre, precio, color, cantidad, foto, stock }
+// Con colores (variantes), cada color es una línea propia y `stock` es el de ese color.
+// Al enviar el pedido sólo se mandan producto_id, variante_id, cantidad y color.
 
 const CLAVE = "carrito";
 const EVENTO = "carrito:cambio";
@@ -31,19 +32,35 @@ function tope(item) {
   return Number.isFinite(item.stock) && item.stock > 0 ? item.stock : Infinity;
 }
 
-// Devuelve { ok, cantidad, motivo }
-export function agregarAlCarrito(producto, { color = null, cantidad = 1 } = {}) {
-  const carrito = leerCarrito();
-  const stock = Number(producto.stock) || 0;
-  if (stock <= 0) return { ok: false, motivo: "Este producto no tiene stock por ahora." };
+// Misma línea: mismo producto y mismo color (por id de variante, o por código en
+// productos sin variantes).
+export function mismaLinea(item, productoId, varianteId, color) {
+  if (item.producto_id !== productoId) return false;
+  if (varianteId || item.variante_id) return (item.variante_id || null) === (varianteId || null);
+  return (item.color ?? null) === (color ?? null);
+}
 
-  let item = carrito.find((i) => i.producto_id === producto._id && i.color === color);
-  const yaEnCarrito = carrito
-    .filter((i) => i.producto_id === producto._id)
+// Unidades de ese producto (o de ese color) que ya están en el carrito
+export function enCarrito(productoId, varianteId = null, carrito = leerCarrito()) {
+  return carrito
+    .filter((i) => i.producto_id === productoId && (!varianteId || i.variante_id === varianteId))
     .reduce((s, i) => s + i.cantidad, 0);
-  const disponible = stock - yaEnCarrito;
+}
+
+// Devuelve { ok, cantidad, motivo }
+export function agregarAlCarrito(producto, { variante = null, color = null, cantidad = 1 } = {}) {
+  const carrito = leerCarrito();
+  const stock = Number(variante ? variante.stock : producto.stock) || 0;
+  if (stock <= 0) {
+    return { ok: false, motivo: variante ? `El color ${variante.nombre} no tiene stock por ahora.` : "Este producto no tiene stock por ahora." };
+  }
+  const varianteId = variante ? variante.id : null;
+  const hex = variante ? variante.hex : color;
+
+  let item = carrito.find((i) => mismaLinea(i, producto._id, varianteId, hex));
+  const disponible = stock - enCarrito(producto._id, varianteId, carrito);
   if (disponible <= 0) {
-    return { ok: false, motivo: `Ya tenés en el carrito las ${stock} unidades disponibles.` };
+    return { ok: false, motivo: `Ya tenés en el carrito las ${stock} unidades disponibles${variante ? ` de ${variante.nombre}` : ""}.` };
   }
   const suma = Math.min(cantidad, disponible);
 
@@ -52,9 +69,11 @@ export function agregarAlCarrito(producto, { color = null, cantidad = 1 } = {}) 
   } else {
     item = {
       producto_id: producto._id,
+      variante_id: varianteId,
+      variante: variante ? { nombre: variante.nombre, hex: variante.hex } : null,
       nombre: producto.nombre,
       precio: Number(producto.precio),
-      color,
+      color: hex,
       cantidad: suma,
       foto: producto.fotos?.[0] || null,
       stock,

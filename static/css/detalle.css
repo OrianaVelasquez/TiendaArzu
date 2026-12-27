@@ -135,6 +135,8 @@
 }
 .detalle__colores legend { padding: 0; margin-bottom: var(--e-3); font-size: var(--t-sm); }
 .detalle__colores[hidden] { display: none; }
+.detalle__agotados { margin-top: var(--e-2, 0.5rem); color: var(--tinta-suave); font-size: var(--t-sm); }
+.detalle__agotados[hidden] { display: none; }
 
 .detalle__comprar {
   display: flex;
