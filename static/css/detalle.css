@@ -115,6 +115,14 @@
 }
 .detalle__precio { font-size: var(--t-lg); }
 .detalle__stock { font-size: var(--t-sm); }
+.detalle__descripcion {
+  margin-top: var(--e-3);
+  max-width: 60ch;
+  color: var(--tinta-suave);
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  white-space: pre-line;
+}
 .detalle__consulta { margin-top: var(--e-4); }
 /* La marca del estado (cuenta llena / media / vacía) vive en componentes.css (.estado) */
 

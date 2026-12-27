@@ -1,69 +1,105 @@
-from fastapi import APIRouter, HTTPException, Depends
-from bson import ObjectId
-from database import db
-from models.producto import Producto
-from security import get_current_user
+"""API de productos (/productos): la que lee la tienda y la que se usa desde /docs.
 
-#------------------------------------------------------ ACÁ SE DESARROLLA CRUD ----------------------------------------------------------
+Lectura (pública): solo productos publicados, con los campos que necesita la
+tienda. `fotos` llega armada desde la biblioteca de imágenes.
+
+Escritura (con token): cuenta activa de la tienda y permiso "productos",
+igual que /pedidos. Toda escritura queda en Actividad con origen "api".
+- POST crea (sin estado, lo publica, como antes).
+- PUT edita todo menos el stock y el estado. `fotos` es de solo lectura: las
+  fotos se asignan con `imagenes` (ids de la biblioteca).
+- PATCH /{id}/stock cambia el stock solo si sigue siendo el que se vio.
+- DELETE archiva (no borra): el borrado definitivo es solo de la dueña, desde el panel.
+"""
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+
+from models.producto import CambioStock, ProductoCambios, ProductoNuevo
+from security import usuario_con_permiso
+from servicios import productos as servicio
 
 router = APIRouter(prefix="/productos", tags=["productos"])
-#prefix permite que no tengamos q poner siempre /productos
-#tags organiza los endpoints
 
-#-----------------------------------------------------------------------------------------------------------------------------------------
-
-@router.post("/", status_code=201, dependencies=[Depends(get_current_user)])  #enviamos info a nuestro servidor, en este caso creamos producto - 201: creado correctamente
-async def crear(producto: Producto):   # FastAPI valida los datos - en el parámetro producto guardo Producto
-    resultado = await db.productos.insert_one(producto.model_dump()) # guardo el producto en la bd
-    #insert_one: inserta un documento en una colección
-    #model_dump() convierte el producto en un diccionario, que es lo que MongoDB sabe guardar
-    return {"id": str(resultado.inserted_id)}
-
-#-----------------------------------------------------------------------------------------------------------------------------------------
-
-@router.get("/") #ve todos
-async def listar(categoria: str | None = None):   # 1. el parámetro opcional
-    filtro = {}                                 # 2. sin filtro = trae todo
-    if categoria is not None:                                  # 3. si llegó una categoría...
-        filtro["categoria"] = categoria          #    ...la agregamos al filtro
-    productos = await db.productos.find(filtro).to_list()
-    for p in productos:
-            p["_id"] = str(p["_id"])
-            # el primer id accede al identificador, el str convierte el valor a una cadena de texto
-    return productos
+puede_productos = usuario_con_permiso("productos")
 
 
-@router.get("/{producto_id}") #ve uno solo
-async def ver(producto_id: str):
-    if not ObjectId.is_valid(producto_id):          # ¿el formato sirve?
+def _contexto(request: Request) -> dict:
+    return {"origen": "api", "ip": request.client.host if request.client else None,
+            "agente": request.headers.get("user-agent", "")[:200]}
+
+
+def _error(error: servicio.ProductoError) -> HTTPException:
+    if error.estado == 404:
+        return HTTPException(status_code=404, detail="Producto no encontrado")
+    return HTTPException(status_code=error.estado, detail={"codigo": error.codigo, "mensaje": error.mensaje,
+                                                           **error.extra})
+
+
+async def _producto(producto_id: str) -> dict:
+    oid = servicio.como_id(producto_id)
+    if oid is None:
         raise HTTPException(status_code=422, detail="Id inválido")
-    producto = await db.productos.find_one({"_id": ObjectId(producto_id)})
+    producto = await servicio.buscar(oid)
     if producto is None:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
-    producto["_id"] = str(producto["_id"])
     return producto
 
-#-----------------------------------------------------------------------------------------------------------------------------------------
 
-@router.put("/{producto_id}", dependencies=[Depends(get_current_user)])
-async def editar(producto_id: str, producto: Producto):
-    if not ObjectId.is_valid(producto_id):
+# ------------------------------------------------------------------ lectura
+@router.get("/")
+async def listar(categoria: str | None = None):
+    return await servicio.catalogo(categoria)
+
+
+@router.get("/{producto_id}")
+async def ver(producto_id: str):
+    if servicio.como_id(producto_id) is None:
         raise HTTPException(status_code=422, detail="Id inválido")
-    resultado = await db.productos.update_one(
-        #update_one() es un método de MongoDB que actualiza un único documento.
-        {"_id": ObjectId(producto_id)},      # 1. a cuál modifico
-        {"$set": producto.model_dump()}          # 2. qué datos nuevos le pongo, con el model convierto a diccionario para q mongo interprete
-    )
-    if resultado.matched_count == 0:         # 3. ¿encontró alguno?
+    producto = await servicio.uno_para_tienda(producto_id)
+    if producto is None:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
-    return {"mensaje": "Producto actualizado"}
+    return producto
 
-#-----------------------------------------------------------------------------------------------------------------------------------------
 
-@router.delete("/{producto_id}", status_code=204,dependencies=[Depends(get_current_user)])
-async def borrar(producto_id: str):
-    if not ObjectId.is_valid(producto_id):
-        raise HTTPException(status_code=422, detail="Id inválido")
-    resultado = await db.productos.delete_one({"_id": ObjectId(producto_id)})
-    if resultado.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
+# ---------------------------------------------------------------- escritura
+@router.post("/", status_code=201)
+async def crear(producto: ProductoNuevo, request: Request, usuario: dict = Depends(puede_productos)):
+    try:
+        creado = await servicio.crear(producto, usuario=usuario, **_contexto(request))
+    except servicio.ProductoError as error:
+        raise _error(error)
+    return {"id": str(creado["_id"])}
+
+
+@router.put("/{producto_id}")
+async def editar(producto_id: str, producto: ProductoCambios, request: Request,
+                 usuario: dict = Depends(puede_productos)):
+    actual = await _producto(producto_id)
+    datos = producto.model_copy(update={"fotos_anteriores": None})   # la API no toca las fotos anteriores
+    try:
+        actualizado, cambios = await servicio.editar(actual["_id"], datos, usuario=usuario, **_contexto(request))
+    except servicio.ProductoError as error:
+        raise _error(error)
+    return {"mensaje": "Producto actualizado" if cambios else "Sin cambios",
+            "version": int(actualizado.get("version") or 0)}
+
+
+@router.patch("/{producto_id}/stock")
+async def stock(producto_id: str, cambio: CambioStock, request: Request, usuario: dict = Depends(puede_productos)):
+    actual = await _producto(producto_id)
+    try:
+        actualizado = await servicio.cambiar_stock(actual["_id"], anterior=cambio.anterior, nuevo=cambio.nuevo,
+                                                   usuario=usuario, **_contexto(request))
+    except servicio.ProductoError as error:
+        raise _error(error)
+    return {"stock": int(actualizado.get("stock") or 0)}
+
+
+@router.delete("/{producto_id}", status_code=204)
+async def archivar(producto_id: str, request: Request, usuario: dict = Depends(puede_productos)):
+    actual = await _producto(producto_id)
+    try:
+        await servicio.cambiar_estado(actual["_id"], "archivar", usuario=usuario, **_contexto(request))
+    except servicio.ProductoError as error:
+        raise _error(error)
+    return Response(status_code=204)

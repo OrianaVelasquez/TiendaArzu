@@ -2,15 +2,15 @@
 from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 import config
-from database import db
 from models.pedido import PROVINCIAS
+from servicios import productos as catalogo
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 
 @router.get("/")
 async def inicio(request: Request):
-    productos = await db.productos.find().to_list()
+    productos = await catalogo.catalogo()
     return templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -33,10 +33,7 @@ async def nosotros(request: Request):
 
 @router.get("/productos-tienda")
 async def tienda(request: Request, categoria: str | None = None):
-    filtro = {}
-    if categoria is not None:
-        filtro["categoria"] = categoria
-    productos = await db.productos.find(filtro).to_list()
+    productos = await catalogo.catalogo(categoria)
     return templates.TemplateResponse(
         request=request,
         name="productos.html",

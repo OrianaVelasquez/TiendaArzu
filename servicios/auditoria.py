@@ -37,6 +37,15 @@ ACCIONES = {
     "medio_restaurado": "Restauró una foto de la papelera",
     "medio_eliminado": "Borró una foto del todo",
     "papelera_vaciada": "Vació la papelera de fotos",
+    # Etapa D1: productos. El detalle guarda el id, el nombre y qué cambió.
+    "producto_creado": "Creó un producto",
+    "producto_editado": "Editó un producto",
+    "producto_stock": "Cambió el stock de un producto",
+    "producto_publicado": "Publicó un producto en la tienda",
+    "producto_oculto": "Pasó un producto a borrador",
+    "producto_archivado": "Archivó un producto",
+    "producto_restaurado": "Restauró un producto archivado",
+    "producto_eliminado": "Borró un producto del todo",
 }
 
 
@@ -82,6 +91,16 @@ def _resumen(evento: dict) -> str | None:
         return detalle["numero"]
     if evento["accion"].startswith("medio_") and detalle.get("nombre"):
         return detalle["nombre"]
+    if evento["accion"] == "producto_editado" and detalle.get("nombre"):
+        from servicios.panel_pedidos import pesos
+        partes = [c for c in detalle.get("cambios") or [] if c != "precio"]
+        if "precio_antes" in detalle:
+            partes.insert(0, f"precio de {pesos(detalle['precio_antes'])} a {pesos(detalle['precio_despues'])}")
+        return f"{detalle['nombre']}: {', '.join(partes)}" if partes else detalle["nombre"]
+    if evento["accion"] == "producto_stock" and detalle.get("nombre"):
+        return f"{detalle['nombre']}: stock de {detalle.get('antes')} a {detalle.get('despues')}"
+    if evento["accion"].startswith("producto_") and detalle.get("nombre"):
+        return detalle["nombre"]
     if evento["accion"] == "papelera_vaciada":
         n = detalle.get("borradas", 0)
         return f"{n} {'foto borrada' if n == 1 else 'fotos borradas'}"
@@ -96,6 +115,9 @@ def _publico(evento: dict) -> dict:
         # Las fotos borradas del todo ya no tienen página
         "medio": detalle.get("medio") if evento["accion"].startswith("medio_")
                  and evento["accion"] != "medio_eliminado" else None,
+        # Los productos borrados del todo ya no tienen página
+        "producto": detalle.get("producto") if evento["accion"].startswith("producto_")
+                    and evento["accion"] != "producto_eliminado" else None,
         "fecha": evento["fecha"],
         "accion": evento["accion"],
         "texto": ACCIONES.get(evento["accion"], evento["accion"]),

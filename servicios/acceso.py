@@ -32,8 +32,9 @@ from security import hashear, verificar
 # Qué puede hacer cada rol. "editor" queda listo para cuando se sumen cuentas.
 PERMISOS = {
     # imagenes_eliminar: borrar fotos del todo (vaciar la papelera). Solo la dueña.
-    "duena": {"panel", "pedidos", "productos", "contenido", "imagenes", "imagenes_eliminar", "marca", "usuarios",
-              "auditoria"},
+    # productos_eliminar: borrar del todo un producto archivado. Solo la dueña.
+    "duena": {"panel", "pedidos", "productos", "productos_eliminar", "contenido", "imagenes", "imagenes_eliminar",
+              "marca", "usuarios", "auditoria"},
     "editor": {"panel", "productos", "contenido", "imagenes"},
 }
 

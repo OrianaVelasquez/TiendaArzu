@@ -10,7 +10,8 @@ from fastapi.templating import Jinja2Templates
 import config
 
 from panel.seguridad import destino_seguro, sesion_opcional
-from servicios import acceso, auditoria, medios, panel_pedidos
+from models.producto import CATEGORIAS, DESCRIPCION_MAXIMA, MAX_COLORES, MAX_IMAGENES
+from servicios import acceso, auditoria, medios, panel_pedidos, productos
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 plantillas = Jinja2Templates(directory="templates/admin")
@@ -40,8 +41,7 @@ plantillas.env.filters["relativo"] = panel_pedidos.relativo
 NAVEGACION = [
     {"clave": "inicio", "nombre": "Inicio", "url": "/admin", "permiso": "panel"},
     {"clave": "pedidos", "nombre": "Pedidos", "url": "/admin/pedidos", "permiso": "pedidos"},
-    {"clave": "productos", "nombre": "Productos", "permiso": "productos", "etapa": "D",
-     "texto": "Vas a crear y editar productos: precio, stock, fotos, categoría y visibilidad.",
+    {"clave": "productos", "nombre": "Productos", "url": "/admin/productos", "permiso": "productos",
      "hijos": [
          {"clave": "categorias", "nombre": "Categorías", "permiso": "productos", "etapa": "D",
           "texto": "Vas a ordenar las categorías, cambiar su foto y su bajada, y ocultarlas sin borrarlas."},
@@ -227,6 +227,58 @@ async def imagen(request: Request, referencia: str):
     return _pagina(request, sesion, "imagen.html", "imagenes", m=medios.publico(medio), usos=usos, usos_ok=usos_ok,
                    disponible=disponible, motivo=motivo, puede_eliminar="imagenes_eliminar" in permisos,
                    max_mb=config.IMAGEN_MAX_MB, dias=config.PAPELERA_DIAS)
+
+
+def _permisos(sesion: dict, permiso: str) -> set[str]:
+    permisos = acceso.permisos_de(sesion["usuario"])
+    if permiso not in permisos:
+        raise HTTPException(status_code=403)
+    return permisos
+
+
+PESTANAS_PRODUCTOS = [("publicado", "En la tienda"), ("borrador", "Borradores"), ("archivado", "Archivados")]
+
+
+@router.get("/productos")
+async def lista_productos(request: Request, estado: str | None = None, q: str | None = None,
+                          categoria: str | None = None, pagina: str | None = None):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    _permisos(sesion, "productos")
+    resultado = await productos.listar(estado or "publicado", q, categoria,
+                                       int(pagina) if pagina and pagina.isdigit() else 1)
+    return _pagina(request, sesion, "productos.html", "productos", r=resultado, conteos=await productos.conteos(),
+                   pestanas=PESTANAS_PRODUCTOS, categorias=CATEGORIAS)
+
+
+def _formulario(request: Request, sesion: dict, permisos: set[str], p: dict | None, **extra):
+    disponible, motivo = medios.disponible()
+    return _pagina(request, sesion, "producto.html", "productos", p=p, categorias=CATEGORIAS,
+                   max_imagenes=MAX_IMAGENES, max_colores=MAX_COLORES, max_descripcion=DESCRIPCION_MAXIMA,
+                   puede_eliminar="productos_eliminar" in permisos, puede_imagenes="imagenes" in permisos,
+                   disponible=disponible, motivo=motivo, max_mb=config.IMAGEN_MAX_MB, **extra)
+
+
+@router.get("/productos/nuevo")
+async def producto_nuevo(request: Request):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    return _formulario(request, sesion, _permisos(sesion, "productos"), None)
+
+
+@router.get("/productos/{referencia}")
+async def producto(request: Request, referencia: str):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)        # antes de decir si el producto existe
+    permisos = _permisos(sesion, "productos")
+    encontrado = await productos.buscar(referencia)
+    if encontrado is None:
+        raise HTTPException(status_code=404)
+    pendientes = await productos.pedidos_pendientes(encontrado["_id"])
+    return _formulario(request, sesion, permisos, await productos.detalle_panel(encontrado), pendientes=pendientes)
 
 
 @router.get("/{clave}")

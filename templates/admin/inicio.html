@@ -116,7 +116,7 @@
 {% set s = t.stock %}
 <section class="bloque" aria-labelledby="titulo-stock">
   <h2 class="bloque__titulo" id="titulo-stock">Productos</h2>
-  <p class="bloque__bajada">{{ s.total }} {{ "producto" if s.total == 1 else "productos" }} en la tienda.
+  <p class="bloque__bajada">{{ s.total }} {{ "producto" if s.total == 1 else "productos" }} sin archivar.
     Las unidades reservadas por pedidos sin pagar ya están descontadas: si el pedido vence o se cancela, vuelven.</p>
   <div class="stock">
     {% for clave, titulo, vacio in [
@@ -131,7 +131,7 @@
       <ul class="stock__lista" role="list">
         {% for prod in lista_stock[:8] %}
         <li class="stock__producto">
-          <span class="stock__nombre">{{ prod.nombre }}</span>
+          <a class="stock__nombre" href="/admin/productos/{{ prod.id }}">{{ prod.nombre }}</a>
           {% if clave != "sin_fotos" %}
           <span class="stock__dato">{{ prod.stock }} {{ "unidad" if prod.stock == 1 else "unidades" }}{% if prod.reservadas %}, {{ prod.reservadas }} reservada{{ "s" if prod.reservadas != 1 }}{% endif %}</span>
           {% endif %}
@@ -145,7 +145,7 @@
     </div>
     {% endfor %}
   </div>
-  <p class="bloque__pie">El stock y las fotos se editan en Productos, que llega en la etapa D.</p>
+  <p class="bloque__pie">El stock y las fotos se editan en <a href="/admin/productos">Productos</a>.</p>
 </section>
 {% endif %}
 
@@ -174,7 +174,7 @@
   <ul class="registro" role="list">
     {% for e in actividad %}
     <li class="registro__fila {% if e.accion in ('ingreso_fallido', 'ingreso_bloqueado', 'password_fallida') %}es-alerta{% endif %}">
-      <span class="registro__que">{{ e.texto }}{% if e.resumen %}: {% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}{% endif %}</span>
+      <span class="registro__que">{{ e.texto }}{% if e.resumen %}: {% if e.pedido %}<a href="/admin/pedidos/{{ e.pedido }}">{{ e.resumen }}</a>{% elif e.medio %}<a href="/admin/imagenes/{{ e.medio }}">{{ e.resumen }}</a>{% elif e.producto %}<a href="/admin/productos/{{ e.producto }}">{{ e.resumen }}</a>{% else %}{{ e.resumen }}{% endif %}{% endif %}</span>
       <span class="registro__cuando">{{ e.fecha | fecha }}</span>
     </li>
     {% endfor %}

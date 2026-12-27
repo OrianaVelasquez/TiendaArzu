@@ -114,8 +114,9 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
         # 1. Reservar: descuenta sólo si alcanza (atómico por producto)
         productos = {}
         for pid, cantidad in cantidades.items():
+            # Solo productos publicados (los viejos no tienen estado: cuentan como publicados)
             producto = await db.productos.find_one_and_update(
-                {"_id": ObjectId(pid), "stock": {"$gte": cantidad}},
+                {"_id": ObjectId(pid), "stock": {"$gte": cantidad}, "estado": {"$nin": ["borrador", "archivado"]}},
                 {"$inc": {"stock": -cantidad}},
                 session=session,
             )
@@ -123,6 +124,9 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
                 actual = await db.productos.find_one({"_id": ObjectId(pid)}, session=session)
                 if actual is None:
                     raise HTTPException(status_code=404, detail="Producto no encontrado")
+                if actual.get("estado") in ("borrador", "archivado"):
+                    raise HTTPException(status_code=409, detail=(
+                        f"{actual.get('nombre') or 'Un producto'} ya no está disponible en la tienda."))
                 quedan = max(0, int(actual.get("stock") or 0))
                 nombre = actual.get("nombre") or "Un producto"
                 detalle = (f"{nombre} se quedó sin stock." if quedan == 0

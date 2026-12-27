@@ -538,7 +538,8 @@ async def reservas_por_vencer(momento: datetime | None = None, limite: int = 5) 
 
 
 def _tiene_fotos(producto: dict) -> bool:
-    return any(isinstance(f, str) and f.strip() for f in producto.get("fotos") or [])
+    from servicios.productos import tiene_fotos   # import tardío: productos importa auditoría
+    return tiene_fotos(producto)
 
 
 async def stock(momento: datetime | None = None) -> dict:
@@ -548,7 +549,7 @@ async def stock(momento: datetime | None = None) -> dict:
     descontadas del stock; si el pedido vence o se cancela, vuelven.
     """
     productos = await db.productos.find(
-        de_la_tienda(), {"nombre": 1, "stock": 1, "fotos": 1, "categoria": 1}).limit(1000).to_list()
+        {"$and": [de_la_tienda(), {"estado": {"$ne": "archivado"}}]}, {"nombre": 1, "stock": 1, "fotos": 1, "imagenes": 1, "categoria": 1}).limit(1000).to_list()
     apartadas = await (await db.pedidos.aggregate([
         {"$match": {"$and": [de_la_tienda(), {"estado": "pendiente_pago", "stock_estado": "reservado"}]}},
         {"$unwind": "$items"},
@@ -557,7 +558,7 @@ async def stock(momento: datetime | None = None) -> dict:
     reservadas = {str(a["_id"]): a["n"] for a in apartadas}
 
     def ficha(p):
-        return {"nombre": p.get("nombre") or "Producto sin nombre", "stock": int(p.get("stock") or 0),
+        return {"id": str(p["_id"]), "nombre": p.get("nombre") or "Producto sin nombre", "stock": int(p.get("stock") or 0),
                 "categoria": p.get("categoria"), "reservadas": reservadas.get(str(p["_id"]), 0)}
 
     orden = lambda f: (f["stock"], f["nombre"].lower())  # noqa: E731

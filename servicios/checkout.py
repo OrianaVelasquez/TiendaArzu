@@ -7,17 +7,13 @@ recién al confirmar (servicios.pedidos.crear_pedido).
 
 from collections import Counter
 
-from bson import ObjectId
-
-from database import db
 from models.pedido import ItemPedido
-from servicios import envios
+from servicios import envios, productos as catalogo
 
 
 async def resumir(items: list[ItemPedido], metodo: str | None = None) -> dict:
-    ids = {it.producto_id for it in items if ObjectId.is_valid(it.producto_id)}
-    productos = {str(p["_id"]): p for p in
-                 await db.productos.find({"_id": {"$in": [ObjectId(i) for i in ids]}}).to_list()}
+    # Solo productos publicados: uno en borrador o archivado figura como "ya no está"
+    productos = await catalogo.visibles_por_id(list({it.producto_id for it in items}))
 
     pedidas = Counter()
     for it in items:

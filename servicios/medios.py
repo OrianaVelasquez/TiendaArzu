@@ -19,8 +19,8 @@ siguiente). Los archivos de la versión anterior se guardan en
 `versiones_anteriores` y se borran a los PAPELERA_DIAS días.
 
 "Dónde se usa": cada sección registra su propia fuente con
-registrar_fuente() cuando se construye (D1, E, F). En la etapa C todavía
-ninguna sección usa la biblioteca.
+registrar_fuente() cuando se construye (D1, E, F). Desde D1 la usa
+Productos (servicios.productos).
 """
 
 import asyncio
@@ -446,6 +446,20 @@ async def a_papelera(medio_id: ObjectId, *, usuario: str, usuario_id=None, ip: s
         return_document=ReturnDocument.AFTER)
     if actualizado is None:
         raise MedioError("Esta foto cambió mientras la mirabas. Recargá la página.", codigo="medio_cambio")
+    # Segunda mirada: si justo entre el primer control y el cambio alguien la
+    # eligió en otra sección, vuelve a la biblioteca. (Las secciones hacen el
+    # control simétrico después de guardar: alguno de los dos lados lo ve.)
+    try:
+        lista = await usos(actualizado)
+    except NoSePudoVerificar:
+        lista = None
+    if lista is None or lista:
+        await db.medios.update_one({"_id": medio_id, "estado": "papelera",
+                                    "en_papelera_desde": actualizado["en_papelera_desde"]},
+                                   {"$set": {"estado": "activo", "en_papelera_desde": None}})
+        if lista is None:
+            raise NoSePudoVerificar()
+        raise EnUso(lista)
     await _auditar("medio_papelera", actualizado, usuario=usuario, usuario_id=usuario_id, ip=ip, agente=agente)
     return actualizado
 

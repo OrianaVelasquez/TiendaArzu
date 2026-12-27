@@ -1058,3 +1058,179 @@ input[type="date"].campo__control { min-height: 3rem; }
 @media (min-width: 68em) {
   .ficha { grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 1fr); }
 }
+
+/* =========================================================================
+   Productos (etapa D1)
+   ========================================================================= */
+.titular--con-accion { grid-template-columns: 1fr; align-items: end; }
+.titular--con-accion > .boton { justify-self: start; }
+@media (min-width: 48em) {
+  .titular--con-accion { grid-template-columns: 1fr auto; gap: 1rem 2rem; }
+  .titular--con-accion > .boton { justify-self: end; }
+}
+
+select.campo__control {
+  appearance: none; padding-right: 2.5rem; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--cacao) 50%), linear-gradient(135deg, var(--cacao) 50%, transparent 50%);
+  background-position: calc(100% - 1.15rem) 55%, calc(100% - 0.8rem) 55%;
+  background-size: 0.35rem 0.35rem; background-repeat: no-repeat;
+}
+.buscador--productos { grid-template-columns: 1fr; }
+@media (min-width: 48em) {
+  .buscador--productos { grid-template-columns: minmax(12rem, 24rem) minmax(10rem, 14rem) auto; align-items: end; }
+  .buscador--productos .buscador__botones { grid-column: auto; }
+}
+
+/* Estado de un producto (misma etiqueta que los pedidos) */
+.estado--publicado .estado__cuenta { background: var(--verde); border-color: var(--verde-hondo); }
+.estado--borrador .estado__cuenta { border-style: dashed; }
+.estado--archivado { color: var(--cacao-suave); font-weight: 400; }
+.estado--archivado .estado__cuenta { border-color: var(--cacao-suave); background: var(--linea); }
+
+/* --- Lista: una fila por producto, que en el celular se apila */
+.catalogo { list-style: none; margin: 0.75rem 0 0; padding: 0; border-top: 1px solid var(--linea); }
+.producto-fila { border-bottom: 1px solid var(--linea); }
+.producto-fila__enlace {
+  display: grid; align-items: center; gap: 0.15rem 0.9rem; padding: 0.75rem 0.25rem;
+  grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+  grid-template-areas: "foto datos precio" "foto stock aviso";
+  color: var(--cacao); text-decoration: none; border-radius: 0.5rem;
+}
+.producto-fila__enlace:hover { background: rgba(73, 185, 118, 0.07); }
+.producto-fila__enlace:focus-visible { outline: 3px solid var(--verde-hondo); outline-offset: 2px; }
+.producto-fila__foto {
+  grid-area: foto; width: 3.5rem; height: 3.5rem; border-radius: 0.6rem; overflow: hidden;
+  display: grid; place-items: center; background: var(--crema); border: 1px solid var(--tarjeta-borde);
+}
+.producto-fila__foto img { width: 100%; height: 100%; object-fit: cover; }
+.producto-fila__inicial { font: 600 var(--t-lg) var(--f-titulo); color: var(--hilo-hondo); }
+.producto-fila__datos { grid-area: datos; display: grid; min-width: 0; }
+.producto-fila__nombre { font-weight: 700; overflow-wrap: anywhere; }
+.producto-fila__enlace:hover .producto-fila__nombre { text-decoration: underline; text-underline-offset: 0.18em; }
+.producto-fila__cat { color: var(--cacao-suave); font-size: var(--t-sm); }
+.producto-fila__precio { grid-area: precio; justify-self: end; font-weight: 700; font-variant-numeric: tabular-nums; }
+.producto-fila__stock { grid-area: stock; font-size: var(--t-sm); color: var(--cacao-suave); font-variant-numeric: tabular-nums; }
+.producto-fila__stock.es-bajo { color: var(--cacao); font-weight: 600; }
+.producto-fila__stock.es-agotado { color: var(--rosa-hondo); font-weight: 700; }
+.producto-fila__aviso { grid-area: aviso; justify-self: end; font-size: var(--t-chico); color: var(--rosa-hondo); font-weight: 600; }
+@media (min-width: 48em) {
+  .producto-fila__enlace {
+    grid-template-columns: 3.5rem minmax(0, 1fr) 8rem 8.5rem 5.5rem;
+    grid-template-areas: "foto datos precio stock aviso";
+  }
+  .producto-fila__stock, .producto-fila__aviso { justify-self: end; }
+}
+
+/* --- Ficha del producto */
+.ficha--producto { margin-top: 1.25rem; }
+.producto-form { display: grid; gap: 1.25rem; }
+.dos-campos { display: grid; gap: 1.1rem; }
+@media (min-width: 40em) { .dos-campos { grid-template-columns: 1fr 1fr; } }
+.campo__opcional { font-weight: 400; color: var(--cacao-suave); }
+.campo--precio, .campo--stock { max-width: 16rem; }
+.campo__prefijo { position: relative; }
+.campo__prefijo > span { position: absolute; left: 0.9rem; top: 50%; transform: translateY(-50%); color: var(--cacao-suave); font-weight: 600; }
+.campo__prefijo .campo__control { padding-left: 1.9rem; font-variant-numeric: tabular-nums; }
+.tarjeta__dato { color: var(--cacao-suave); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+
+/* Fotos elegidas: tira ordenada, la primera marcada como principal */
+.fotos-producto { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+.fotos-producto:empty { display: none; }
+.fotos-producto + .vacio { margin-top: 0.75rem; }
+.ficha--producto [data-abrir-selector] { margin-top: 1rem; }
+.foto-producto {
+  display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: 0.5rem 0.9rem; align-items: center;
+  padding: 0.5rem; background: var(--papel); border: 1px solid var(--tarjeta-borde); border-radius: 0.75rem;
+}
+[data-fotos] > .foto-producto:first-child { border-color: var(--verde-hondo); box-shadow: inset 3px 0 0 var(--verde); }
+.foto-producto.tiene-problema { border-color: var(--rosa-hondo); }
+.foto-producto.se-quita { opacity: 0.6; }
+.foto-producto__marco {
+  width: 4rem; height: 4rem; border-radius: 0.5rem; overflow: hidden; background: var(--crema);
+  display: grid; place-items: center;
+}
+.foto-producto__marco img { width: 100%; height: 100%; object-fit: cover; }
+.foto-producto__datos { display: grid; gap: 0.1rem; min-width: 0; }
+.foto-producto__principal { font: 400 1.15rem/1 var(--f-mano); color: var(--verde-hondo); }
+.foto-producto__nombre { font-weight: 600; font-size: var(--t-sm); overflow-wrap: anywhere; }
+.foto-producto__problema { color: var(--rosa-hondo); font-size: var(--t-chico); font-weight: 600; }
+.foto-producto__botones { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+@media (min-width: 40em) {
+  .foto-producto { grid-template-columns: 4rem minmax(0, 1fr) auto; }
+  .foto-producto__botones { grid-column: auto; justify-content: flex-end; }
+}
+.anteriores { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--tarjeta-borde); }
+.anteriores__titulo { font-weight: 700; font-size: var(--t-sm); }
+.anteriores .tarjeta__ayuda { margin-top: 0.3rem; }
+
+/* Colores: cuentas con su código */
+.colores-producto { list-style: none; margin: 1rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.colores-producto:empty { display: none; }
+.colores-producto + .vacio { margin-top: 0.75rem; }
+.color-producto {
+  display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.2rem 0.25rem 0.2rem 0.4rem;
+  background: var(--papel); border: 1px solid var(--tarjeta-borde); border-radius: 999px;
+}
+.color-producto__muestra { width: 1.4rem; height: 1.4rem; border-radius: 50%; background: var(--c); border: 1px solid rgba(51, 40, 31, 0.25); }
+.color-producto__codigo { font-size: var(--t-chico); font-variant-numeric: tabular-nums; }
+.color-producto__quitar {
+  width: 2.25rem; height: 2.25rem; border: 0; border-radius: 50%; background: none;
+  color: var(--rosa-hondo); font: 700 1.2rem/1 var(--f-texto); cursor: pointer;
+}
+.color-producto__quitar:hover { background: var(--rosa-claro); }
+.agregar-color { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem; margin-top: 1rem; }
+.agregar-color .campo { width: 9rem; }
+.agregar-color__muestra {
+  width: 3rem; height: 3rem; padding: 0.2rem; border: 1.5px solid var(--borde-campo); border-radius: var(--radio);
+  background: var(--campo); cursor: pointer;
+}
+
+/* Guardar: en el celular queda a mano, pegado abajo */
+.guardar { display: grid; gap: 0.75rem; }
+.guardar__botones { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: flex-end; }
+@media (max-width: 47.99em) {
+  .guardar {
+    position: sticky; bottom: 0; z-index: 2; margin: 0 -1rem; padding: 0.75rem 1rem;
+    background: var(--papel); border-top: 1px solid var(--tarjeta-borde);
+  }
+  .guardar__botones .boton { flex: 1 1 auto; }
+}
+.stock-form { margin-top: 1rem; }
+.stock-form .campo { max-width: 12rem; }
+
+/* --- Selector de fotos de la biblioteca */
+.dialogo--fotos { width: min(52rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); }
+.dialogo--fotos .dialogo__cuerpo { max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
+.dialogo--fotos .dialogo__botones { position: sticky; bottom: -1.5rem; margin: 0 -1.5rem -1.5rem; padding: 0.9rem 1.5rem; background: var(--papel); border-top: 1px solid var(--tarjeta-borde); }
+.selector__buscar { display: flex; gap: 0.5rem; }
+.selector__buscar .campo__control { flex: 1; }
+.selector__subir { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.selector__archivo:focus-within { outline: 3px solid var(--verde-hondo); outline-offset: 2px; }
+.selector__estado { color: var(--cacao-suave); font-size: var(--t-sm); }
+.selector__ayuda { color: var(--cacao-suave); font-size: var(--t-sm); }
+.selector { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); }
+.selector__foto {
+  position: relative; display: grid; gap: 0.35rem; width: 100%; padding: 0; text-align: left;
+  background: none; border: 0; color: var(--cacao); font: inherit; cursor: pointer;
+}
+.selector__marco {
+  position: relative; display: block; aspect-ratio: 1; overflow: hidden; border-radius: 0.6rem;
+  background: var(--crema); border: 2px solid var(--tarjeta-borde);
+}
+.selector__marco img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.selector__nombre { font-size: var(--t-chico); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.selector__marca {
+  position: absolute; top: 0.4rem; right: 0.4rem; width: 1.6rem; height: 1.6rem; border-radius: 50%;
+  border: 2px solid var(--papel); background: rgba(51, 40, 31, 0.35);
+}
+.selector__foto[aria-pressed="true"] .selector__marco { border-color: var(--verde-hondo); }
+.selector__foto[aria-pressed="true"] .selector__marca { background: var(--verde); border-color: var(--verde-hondo); }
+.selector__foto[aria-pressed="true"] .selector__marca::after {
+  content: ""; position: absolute; left: 0.45rem; top: 0.2rem; width: 0.35rem; height: 0.7rem;
+  border: solid var(--cacao); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.selector__foto:focus-visible { outline: none; }
+.selector__foto:focus-visible .selector__marco { outline: 3px solid var(--verde-hondo); outline-offset: 2px; }
+
+/* Pestañas de Productos: en pantalla angosta pasan a una segunda línea en vez de deslizarse */
+.pestanas--envuelve .pestanas__lista { flex-wrap: wrap; overflow: visible; row-gap: 0.5rem; }

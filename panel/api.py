@@ -1,6 +1,8 @@
 """API del panel (/admin/api). Todo, salvo ingresar, exige sesión; todo lo que
 modifica algo exige además el token CSRF y el mismo origen."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -10,10 +12,11 @@ from urllib.parse import unquote
 import config
 from models.medio import TextoAlternativo
 from models.pedido import CambioEstadoPanel, CostoEnvio, EnvioAceptado, NotaInterna
+from models.producto import CambioStock, ProductoCambios, ProductoNuevo
 from models.usuario import CambioPassword, Ingreso
 from panel.seguridad import (agente, borrar_cookie, destino_seguro, ip_cliente, origen_permitido,
                              poner_cookie, requiere_csrf, requiere_permiso, requiere_sesion)
-from servicios import acceso, auditoria, medios, panel_pedidos
+from servicios import acceso, auditoria, medios, panel_pedidos, productos
 from servicios import pedidos as servicio_pedidos
 
 router = APIRouter(prefix="/admin/api", tags=["panel"])
@@ -359,6 +362,92 @@ async def eliminar_medio(referencia: str, request: Request,
     except medios.MedioError as error:
         raise _error_medio(error)
     return {"ok": True, "borrada": borrada}
+
+
+@router.get("/medios")
+async def elegir_medios(q: str | None = None, pagina: int = 1, sesion: dict = Depends(requiere_permiso("imagenes"))):
+    """Fotos activas de la biblioteca, para el selector de fotos de los productos."""
+    return await medios.listar("activo", q, max(1, min(pagina, 10_000)))
+
+
+# ---------------------------------------------------------------------------
+# Productos (etapa D1). Permisos acá; validación en models/producto.py;
+# reglas (stock, versiones, fotos, estados, auditoría) en servicios/productos.py.
+# ---------------------------------------------------------------------------
+def _error_producto(error: productos.ProductoError) -> HTTPException:
+    return HTTPException(status_code=error.estado, detail={"codigo": error.codigo, "mensaje": error.mensaje,
+                                                           **error.extra})
+
+
+async def _producto(referencia: str) -> dict:
+    producto = await productos.buscar(referencia)
+    if producto is None:
+        raise HTTPException(status_code=404, detail="No encontramos ese producto.")
+    return producto
+
+
+def _contexto(request: Request, sesion: dict) -> dict:
+    return {"usuario": sesion["usuario"], "origen": "panel", "ip": ip_cliente(request), "agente": agente(request)}
+
+
+async def _respuesta_producto(producto: dict, **extra) -> dict:
+    return {"ok": True, "producto": await productos.detalle_panel(producto), **extra}
+
+
+@router.post("/productos", status_code=201)
+async def crear_producto(datos: ProductoNuevo, request: Request, sesion: dict = Depends(requiere_permiso("productos"))):
+    try:
+        creado = await productos.crear(datos, **_contexto(request, sesion))
+    except productos.ProductoError as error:
+        raise _error_producto(error)
+    return await _respuesta_producto(creado)
+
+
+@router.post("/productos/{referencia}/stock")
+async def stock_producto(referencia: str, datos: CambioStock, request: Request,
+                         sesion: dict = Depends(requiere_permiso("productos"))):
+    actual = await _producto(referencia)
+    try:
+        actualizado = await productos.cambiar_stock(actual["_id"], anterior=datos.anterior, nuevo=datos.nuevo,
+                                                    **_contexto(request, sesion))
+    except productos.ProductoError as error:
+        raise _error_producto(error)
+    return await _respuesta_producto(actualizado)
+
+
+@router.post("/productos/{referencia}/eliminar")
+async def eliminar_producto(referencia: str, request: Request,
+                            sesion: dict = Depends(requiere_permiso("productos_eliminar"))):
+    actual = await _producto(referencia)
+    try:
+        await productos.eliminar(actual["_id"], **_contexto(request, sesion))
+    except productos.ProductoError as error:
+        raise _error_producto(error)
+    return {"ok": True}
+
+
+@router.post("/productos/{referencia}/{accion}")
+async def estado_producto(referencia: str, accion: Literal["publicar", "ocultar", "archivar", "restaurar"],
+                          request: Request, sesion: dict = Depends(requiere_permiso("productos"))):
+    actual = await _producto(referencia)
+    try:
+        actualizado = await productos.cambiar_estado(actual["_id"], accion, **_contexto(request, sesion))
+    except productos.ProductoError as error:
+        raise _error_producto(error)
+    return await _respuesta_producto(actualizado)
+
+
+@router.post("/productos/{referencia}")
+async def editar_producto(referencia: str, datos: ProductoCambios, request: Request,
+                          sesion: dict = Depends(requiere_permiso("productos"))):
+    if datos.version is None:   # el panel siempre manda la versión que se vio
+        raise HTTPException(status_code=422, detail="Falta la versión del producto. Recargá la página.")
+    actual = await _producto(referencia)
+    try:
+        actualizado, cambios = await productos.editar(actual["_id"], datos, **_contexto(request, sesion))
+    except productos.ProductoError as error:
+        raise _error_producto(error)
+    return await _respuesta_producto(actualizado, cambios=len(cambios))
 
 
 @router.get("/{resto:path}", include_in_schema=False)

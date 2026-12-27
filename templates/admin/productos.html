@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block titulo %}Productos{% endblock %}
+{% block contenido %}
+{# Parámetros que se conservan al cambiar de pestaña o de página #}
+{% set base_q = ("&q=" ~ r.q | urlencode if r.q else "") ~ ("&categoria=" ~ r.categoria if r.categoria else "") %}
+
+<header class="titular titular--con-accion">
+  <div>
+    <h1 class="titular__titulo">Productos</h1>
+    <p class="titular__bajada">Lo que está «En la tienda» se ve y se puede comprar. Los borradores y los archivados no se muestran, pero conservan sus datos y sus fotos.</p>
+  </div>
+  <a class="boton boton--accion" href="/admin/productos/nuevo">Nuevo producto</a>
+</header>
+
+<form class="buscador buscador--productos" method="get" action="/admin/productos" role="search" aria-label="Buscar productos">
+  <input type="hidden" name="estado" value="{{ r.estado }}">
+  <div class="campo">
+    <label class="campo__etiqueta" for="q">Buscar por nombre, tipo o descripción</label>
+    <input class="campo__control" id="q" name="q" type="search" autocomplete="off" value="{{ r.q }}"
+           placeholder="Por ejemplo: perlas" maxlength="60">
+  </div>
+  <div class="campo">
+    <label class="campo__etiqueta" for="categoria">Categoría</label>
+    <select class="campo__control" id="categoria" name="categoria">
+      <option value="">Todas</option>
+      {% for clave, nombre in categorias.items() %}
+      <option value="{{ clave }}" {% if r.categoria == clave %}selected{% endif %}>{{ nombre }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="buscador__botones">
+    <button class="boton boton--borde" type="submit">Buscar</button>
+    {% if r.q or r.categoria %}<a class="boton boton--borde" href="/admin/productos?estado={{ r.estado }}">Limpiar</a>{% endif %}
+  </div>
+</form>
+
+<nav class="pestanas pestanas--envuelve" aria-label="Filtrar por estado">
+  <ul class="pestanas__lista" role="list">
+    {% for clave, nombre in pestanas %}
+    {% set n = conteos[clave] or 0 %}
+    <li>
+      <a class="pestana {% if r.estado == clave %}es-actual{% endif %} {% if not n %}esta-vacia{% endif %}"
+         href="/admin/productos?estado={{ clave }}{{ base_q }}" {% if r.estado == clave %}aria-current="page"{% endif %}>
+        {{ nombre }} <span class="pestana__n">{{ n }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</nav>
+
+{% if r.productos %}
+<p class="resultado">{{ r.total }} {{ "producto" if r.total == 1 else "productos" }}{% if r.q %} con «{{ r.q }}»{% endif %}{% if r.categoria %} en {{ categorias[r.categoria] | lower }}{% endif %}.
+  {% if r.estado == "archivado" %}Los archivados más recientes primero.{% else %}Por orden alfabético.{% endif %}</p>
+
+<ul class="catalogo" role="list">
+  {% for p in r.productos %}
+  <li class="producto-fila">
+    <a class="producto-fila__enlace" href="/admin/productos/{{ p.id }}">
+      <span class="producto-fila__foto" aria-hidden="true">
+        {% if p.principal %}<img src="{{ p.principal }}" alt="" loading="lazy" decoding="async">
+        {% else %}<span class="producto-fila__inicial">{{ p.nombre[:1] | upper }}</span>{% endif %}
+      </span>
+      <span class="producto-fila__datos">
+        <span class="producto-fila__nombre">{{ p.nombre }}</span>
+        <span class="producto-fila__cat">{{ p.categoria_nombre }}{% if p.tipo %}, {{ p.tipo }}{% endif %}</span>
+      </span>
+      <span class="producto-fila__precio">{{ p.precio | pesos }}</span>
+      <span class="producto-fila__stock {% if p.stock == 0 %}es-agotado{% elif p.stock_bajo %}es-bajo{% endif %}">
+        {% if p.stock == 0 %}Sin stock{% else %}{{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }}{% endif %}
+      </span>
+      {% if not p.principal %}<span class="producto-fila__aviso">Sin fotos</span>{% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+
+{% if r.paginas > 1 %}
+<nav class="paginas" aria-label="Páginas">
+  {% if r.pagina > 1 %}<a class="boton boton--borde boton--chico" href="/admin/productos?estado={{ r.estado }}{{ base_q }}&pagina={{ r.pagina - 1 }}" rel="prev">Anteriores</a>{% endif %}
+  <span class="paginas__texto">Página {{ r.pagina }} de {{ r.paginas }}</span>
+  {% if r.pagina < r.paginas %}<a class="boton boton--borde boton--chico" href="/admin/productos?estado={{ r.estado }}{{ base_q }}&pagina={{ r.pagina + 1 }}" rel="next">Siguientes</a>{% endif %}
+</nav>
+{% endif %}
+
+{% else %}
+<div class="vacio-grande">
+  {% if r.q or r.categoria %}
+  <p class="vacio-grande__titulo">No hay productos con esa búsqueda.</p>
+  <p class="vacio"><a href="/admin/productos?estado={{ r.estado }}">Ver todos</a></p>
+  {% elif r.estado == "borrador" %}
+  <p class="vacio-grande__titulo">No hay borradores.</p>
+  <p class="vacio">Un producto en borrador no se ve en la tienda hasta que lo publiques.</p>
+  {% elif r.estado == "archivado" %}
+  <p class="vacio-grande__titulo">No hay productos archivados.</p>
+  <p class="vacio">Al archivar un producto deja de verse, pero conserva sus datos y sus fotos.</p>
+  {% else %}
+  <p class="vacio-grande__titulo">Todavía no hay productos en la tienda.</p>
+  <p class="vacio"><a href="/admin/productos/nuevo">Cargá el primero</a>.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

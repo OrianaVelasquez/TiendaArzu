@@ -15,6 +15,7 @@ const nodos = {
   nombre: $("[data-d-nombre]"),
   precio: $("[data-d-precio]"),
   stock: $("[data-d-stock]"),
+  descripcion: $("[data-d-descripcion]"),
   coloresCaja: $("[data-d-colores-caja]"),
   colores: $("[data-d-colores]"),
   colorNombre: $("[data-d-color-nombre]"),
@@ -131,6 +132,10 @@ export function abrirDetalle(producto, { cerrar } = {}) {
   nodos.cat.textContent = producto.tipo ? `${cat}, ${producto.tipo}` : cat;
   nodos.nombre.textContent = producto.nombre || "Sin nombre";
   nodos.precio.textContent = formatearPrecio(producto.precio);
+  // Texto simple (nunca HTML): los saltos de línea los respeta el CSS
+  const descripcion = typeof producto.descripcion === "string" ? producto.descripcion.trim() : "";
+  nodos.descripcion.textContent = descripcion;
+  nodos.descripcion.hidden = !descripcion;
   nodos.mensaje.textContent = "";
   pintarGaleria();
   pintarStock();
