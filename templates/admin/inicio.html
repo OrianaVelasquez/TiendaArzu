@@ -38,7 +38,7 @@
     <li class="tarea tarea--urgente">
       <a class="tarea__enlace" href="/admin/pedidos/{{ p.ref }}">
         <span class="tarea__que">La reserva de {{ p.numero }} {{ "venció" if p.vence_en.startswith("hace") else "vence" }} {{ p.vence_en }}</span>
-        <span class="tarea__texto">{{ p.cliente }}, {{ p.total | pesos }}. Si no se confirma el pago, las unidades vuelven al stock solas.</span>
+        <span class="tarea__texto">{{ p.cliente }}, {% if p.total_pendiente %}total a confirmar{% else %}{{ p.total | pesos }}{% endif %}. Si no se confirma el pago, las unidades vuelven al stock solas.</span>
       </a>
     </li>
     {% endfor %}

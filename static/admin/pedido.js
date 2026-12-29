@@ -195,3 +195,27 @@ aceptar?.addEventListener("click", async () => {
     errorAceptar.textContent = error.message;
   }
 });
+
+/* ---------- Correos automáticos: reenviar ---------- */
+// Manda cuántos intentos se veían: si otro clic ya lo reenvió, el servidor no
+// lo manda de nuevo y pide recargar.
+document.querySelectorAll("[data-correo-reenviar]").forEach((boton) => {
+  const item = boton.closest("[data-correo]");
+  const error = item.querySelector("[data-correo-error]");
+  boton.addEventListener("click", async () => {
+    error.textContent = "";
+    ocupado(boton, true, "Enviando…");
+    try {
+      const r = await api(`/admin/api/pedidos/${encodeURIComponent(referencia)}/correo`, {
+        metodo: "POST", datos: { destino: item.dataset.correo, intentos_visto: Number(item.dataset.intentos) },
+      });
+      sessionStorage.setItem("aviso-panel", r.ok
+        ? (r.modo === "gmail" ? `Listo: correo reenviado (${referencia}).` : `Correo generado en modo de prueba (${referencia}): no salió ningún correo real.`)
+        : `No se pudo enviar el correo de ${referencia}. ${r.error || ""}`.trim());
+      location.reload();
+    } catch (e) {
+      ocupado(boton, false);
+      error.textContent = e.message;
+    }
+  });
+});

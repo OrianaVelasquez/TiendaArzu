@@ -1,0 +1,37 @@
+{% set i = importes %}
+¡Hola{{ " " ~ nombre_corto if nombre_corto }}!
+
+Recibimos tu pedido {{ numero }}. Gracias por elegir {{ tienda }}.
+
+Antes de seguir, tené en cuenta:
+- Todavía no confirmamos el pago.
+{% if i.envio_a_cotizar %}
+- El costo de envío todavía no está definido, así que el total tampoco está confirmado.
+{% endif %}
+- Te vamos a escribir por este mismo medio con los datos para continuar{% if i.envio_a_cotizar %} y el costo del envío{% endif %}.
+- No hagas ningún pago hasta recibir nuestras indicaciones.
+- Podés responder a este correo para cualquier consulta: nos llega directamente.
+
+TU PEDIDO {{ numero }}
+{% for it in items %}
+- {{ it.nombre }}{% if it.color %} ({{ it.color }}){% endif %} x {{ it.cantidad }}: {{ it.subtotal }}
+{% endfor %}
+
+Productos: {{ i.subtotal }}
+Envío: {{ i.envio }}
+Total: {{ i.total }}
+
+ENTREGA
+{{ entrega }}
+{% for linea in direccion %}
+{{ linea }}
+{% endfor %}
+{% if metodo == "retiro" %}
+Coordinamos con vos el día, el horario y el punto exacto de retiro.
+{% endif %}
+{% if reserva_horas %}
+
+Te reservamos las piezas por {{ reserva_horas }} horas mientras coordinamos el pago.
+{% endif %}
+
+{{ tienda }}

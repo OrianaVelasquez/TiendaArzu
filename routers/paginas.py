@@ -55,5 +55,8 @@ async def finalizar_compra(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="checkout.html",
-        context={"provincias": PROVINCIAS, "reserva_minutos": config.RESERVA_MINUTOS},
+        context={"provincias": PROVINCIAS, "reserva_minutos": config.RESERVA_MINUTOS,
+                 # Costo fijo de la moto, ya en texto; None = "a cotizar"
+                 "costo_moto": ("$ " + f"{config.COSTO_ENVIO_MOTO:,}".replace(",", "."))
+                               if config.COSTO_ENVIO_MOTO else None},
     )

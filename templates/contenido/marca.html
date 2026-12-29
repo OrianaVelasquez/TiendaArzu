@@ -50,14 +50,16 @@
    (54 país, 9 celular, 11 área). Vacío = no se muestra ningún botón. #}
 {% set whatsapp = "" %}
 
-{% set envios =["Correo Argentino y Andreani", "Punto de encuentro", "Uber Moto"] %}
-{% set pagos = ["Débito", "Crédito", "Efectivo"] %}
+{# Entregas y pagos (etapa E): entregas manuales y pago por transferencia,
+   coordinados por correo. Sin integraciones con correos ni plataformas de pago. #}
+{% set envios = ["Moto en Córdoba capital", "Retiro en Nueva Córdoba", "Envíos a todo el país"] %}
+{% set pagos = ["Transferencia bancaria"] %}
 
 {% set beneficios = [
-  {"titulo": "Envíos a todo el país", "texto": "Por Correo Argentino o Andreani."},
-  {"titulo": "Punto de encuentro", "texto": "Coordinamos la entrega en persona."},
-  {"titulo": "Uber Moto", "texto": "Para cuando lo querés hoy mismo."},
-  {"titulo": "Pagás como te quede cómodo", "texto": "Débito, crédito o efectivo."},
+  {"titulo": "Envíos a todo el país", "texto": "Te cotizamos el envío antes del pago."},
+  {"titulo": "Retiro en Nueva Córdoba", "texto": "Sin costo: coordinamos día y horario."},
+  {"titulo": "Moto en Córdoba capital", "texto": "A tu domicilio, dentro de Circunvalación."},
+  {"titulo": "Pago por transferencia", "texto": "Te pasamos los datos por correo."},
   {"titulo": "Accesorios a medida", "texto": "Elegí colores y armamos tu pieza."},
 ] %}
 

@@ -11,13 +11,13 @@ from urllib.parse import unquote
 
 import config
 from models.medio import TextoAlternativo
-from models.pedido import CambioEstadoPanel, CostoEnvio, EnvioAceptado, NotaInterna
+from models.pedido import CambioEstadoPanel, CostoEnvio, EnvioAceptado, NotaInterna, ReenvioCorreo
 from models.color import ColorPaleta
 from models.producto import CambioStock, CambioStockColores, ProductoCambios, ProductoNuevo, SepararStock
 from models.usuario import CambioPassword, Ingreso
 from panel.seguridad import (agente, borrar_cookie, destino_seguro, ip_cliente, origen_permitido,
                              poner_cookie, requiere_csrf, requiere_permiso, requiere_sesion)
-from servicios import acceso, auditoria, colores, medios, panel_pedidos, productos
+from servicios import acceso, auditoria, colores, correo, medios, panel_pedidos, productos
 from servicios import pedidos as servicio_pedidos
 
 router = APIRouter(prefix="/admin/api", tags=["panel"])
@@ -217,6 +217,19 @@ async def envio_aceptado(referencia: str, datos: EnvioAceptado, request: Request
         pedido["_id"], costo_visto=datos.costo_visto, usuario=sesion["usuario"]["username"],
         usuario_id=sesion["usuario"]["_id"], origen="panel", ip=ip_cliente(request), agente=agente(request))
     return _respuesta_envio(actualizado)
+
+
+@router.post("/pedidos/{referencia}/correo")
+async def reenviar_correo(referencia: str, datos: ReenvioCorreo, request: Request,
+                          sesion: dict = Depends(requiere_permiso("pedidos"))):
+    """Reenvía el correo de confirmación (o el aviso a la tienda) de un pedido.
+    Queda en el historial del pedido y en la auditoría. Si falla, el pedido no cambia."""
+    pedido = await _pedido(referencia)
+    resultado = await correo.reenviar(
+        pedido, datos.destino, intentos_visto=datos.intentos_visto, usuario=sesion["usuario"]["username"],
+        usuario_id=sesion["usuario"]["_id"], ip=ip_cliente(request), agente=agente(request))
+    return {"ok": resultado["estado"] == "enviado", "estado": resultado["estado"],
+            "modo": resultado["modo"], "error": resultado["error"]}
 
 
 # ---------------------------------------------------------------------------

@@ -79,7 +79,7 @@
           {{ p.cliente }}
           <span class="tabla__nota">{{ p.unidades }} {{ "unidad" if p.unidades == 1 else "unidades" }}{% if p.entrega %}, {{ p.entrega }}{% endif %}</span>
         </td>
-        <td class="tabla__num">{{ p.total | pesos }}</td>
+        <td class="tabla__num">{% if p.total_pendiente %}A confirmar{% else %}{{ p.total | pesos }}{% endif %}</td>
         <td class="tabla__estado">{{ estado(p.estado, p.estado_nombre) }}</td>
         <td class="tabla__falta">{{ falta(p.atencion) }}</td>
       </tr>

@@ -131,14 +131,19 @@ def _total_distinto(detalle: str, total: float) -> HTTPException:
 
 async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict | None = None,
                        origen: str = "carrito", total_esperado: float | None = None,
-                       validar_colores: bool = False) -> dict:
+                       subtotal_esperado: float | None = None, validar_colores: bool = False,
+                       extra: dict | None = None) -> dict:
     """Crea el pedido y reserva su stock en una sola transacción.
 
     Sin los argumentos opcionales se comporta como siempre (POST /pedidos/).
     El checkout pasa además:
       entrega          subdocumento armado por servicios.envios (incluye el costo)
       total_esperado   total que vio la persona; si no coincide → 409, sin reservar
+      subtotal_esperado  ídem con el subtotal de productos (sirve también cuando
+                       el envío está a cotizar y todavía no hay total)
       validar_colores  el color elegido tiene que ser uno de los del producto
+      extra            campos propios del pedido nuevo (por ejemplo, el estado
+                       inicial de los correos automáticos)
     """
     if clave:
         existente = await db.pedidos.find_one({"clave_idempotencia": clave})
@@ -222,10 +227,15 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
 
         subtotal = total
         costo_envio = entrega.get("costo") if entrega else None
+        # Con el envío "a cotizar", `total` guarda solo los productos (como desde
+        # la etapa B) y todas las pantallas y correos lo muestran "a confirmar".
+        # Al cotizar el envío, el panel lo recalcula: subtotal + envío.
         total = subtotal + (costo_envio or 0)
         if total_esperado is not None and abs(total - total_esperado) > 0.5:
             # Cambió un precio desde que se armó el resumen: se aborta todo
             raise _total_distinto("Cambió el precio de algún producto. Revisá el resumen actualizado.", total)
+        if subtotal_esperado is not None and abs(subtotal - subtotal_esperado) > 0.5:
+            raise _total_distinto("Cambió el precio de algún producto. Revisá el resumen actualizado.", subtotal)
 
         momento = ahora()
         comprador = {"nombre": datos.nombre, "telefono": datos.telefono,
@@ -254,6 +264,8 @@ async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict
             documento["subtotal"] = subtotal
             documento["costo_envio"] = costo_envio
             documento["entrega"] = entrega
+        if extra:
+            documento.update(extra)
         if clave:
             documento["clave_idempotencia"] = clave
         resultado = await db.pedidos.insert_one(documento, session=session)
@@ -393,7 +405,7 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
 
 
 # ---------------------------------------------------------------------------
-# Envío a cotizar (Andreani todavía no da precios: se cotiza a mano)
+# Envío a cotizar (etapa E: todos los envíos fuera de la tarifa fija se cotizan a mano)
 # ---------------------------------------------------------------------------
 # Solo mientras el pedido espera el pago. Nunca cambia items ni precios: el
 # total pasa a ser productos + envío, el total original queda en
@@ -401,6 +413,7 @@ async def cambiar_estado(pedido_id: ObjectId, nuevo: str, *, motivo: str | None 
 # Después de cargar el costo hay que marcar que quien compra lo aceptó; hasta
 # entonces el pedido no se puede pasar a pagado (ver envio_pendiente).
 COSTO_ENVIO_MAXIMO = 10_000_000
+COTIZABLES = ("a_cotizar", "cotizado", "tarifa_fija")
 
 
 def _error_envio(mensaje: str, codigo: str = "envio") -> HTTPException:
@@ -419,7 +432,10 @@ async def cotizar_envio(pedido_id: ObjectId, costo: int, *, costo_visto: int | N
     if pedido is None:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
     entrega = pedido.get("entrega") or {}
-    if entrega.get("costo_estado") not in ("a_cotizar", "cotizado"):
+    # tarifa_fija: la moto con su costo fijo se puede corregir (por ejemplo, si
+    # la dirección resulta estar fuera de Circunvalación); pasa a "cotizado" y
+    # quien compra tiene que aceptar el costo nuevo.
+    if entrega.get("costo_estado") not in COTIZABLES:
         raise _error_envio("Este pedido no tiene un envío para cotizar.")
     if pedido.get("estado") != "pendiente_pago":
         raise _error_envio("El costo de envío solo se carga antes de confirmar el pago.")

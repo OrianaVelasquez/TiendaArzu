@@ -21,6 +21,7 @@ from urllib.parse import unquote
 
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
+os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
@@ -75,7 +76,8 @@ async def stock_de(pid):
 
 
 RETIRO = {"metodo": "retiro"}
-DOMICILIO = {"metodo": "andreani_domicilio", "direccion": {
+# Etapa E: el envío a otra localidad reemplaza a Andreani a domicilio (también "a cotizar")
+DOMICILIO = {"metodo": "otra_localidad", "direccion": {
     "codigo_postal": "5000", "provincia": "Córdoba", "localidad": "Córdoba",
     "calle": "Av. Colón", "numero": "1234"}}
 
@@ -177,7 +179,7 @@ async def main():
     comprobar("crear el pedido reservó el stock como siempre", await stock_de(aros) == 8 and await stock_de(tobillera) == 3)
     fijo_1 = fijo(p1)
     productos_1 = productos_fijos(p1)
-    comprobar("n1 (Andreani a domicilio) arranca con el envío a cotizar y el total sin envío",
+    comprobar("n1 (envío a otra localidad) arranca con el envío a cotizar y el total sin envío",
               p1["entrega"]["costo_estado"] == "a_cotizar" and p1["costo_envio"] is None and p1["total"] == 25000)
 
     # Pedido anterior al sistema de stock (migrado): sin tienda_id ni precios por producto
@@ -259,11 +261,13 @@ async def main():
                   r.status_code == 422 and (await pedido(n1))["estado"] == "pendiente_pago" and fijo(await pedido(n1)) == fijo_1)
         rutas = {(ruta.path, tuple(sorted(ruta.methods))) for ruta in __import__("panel.api", fromlist=["router"]).router.routes}
         de_pedidos = {r for r in rutas if "/pedidos" in r[0]}
-        comprobar("la API del panel solo tiene estas operaciones sobre pedidos: estado, notas y envío",
+        # Etapa E suma el reenvío de correos (no toca importes ni datos del pedido)
+        comprobar("la API del panel solo tiene estas operaciones sobre pedidos: estado, notas, envío y correo",
                   de_pedidos == {("/admin/api/pedidos/{referencia}/estado", ("POST",)),
                                  ("/admin/api/pedidos/{referencia}/notas", ("POST",)),
                                  ("/admin/api/pedidos/{referencia}/envio", ("POST",)),
-                                 ("/admin/api/pedidos/{referencia}/envio/aceptado", ("POST",))}, de_pedidos)
+                                 ("/admin/api/pedidos/{referencia}/envio/aceptado", ("POST",)),
+                                 ("/admin/api/pedidos/{referencia}/correo", ("POST",))}, de_pedidos)
 
         # --- Transiciones validadas en el servidor
         r = await estado(n1, "entregado", "pendiente_pago")
@@ -280,7 +284,7 @@ async def main():
         comprobar("un pedido de otra tienda → 404 y no se toca",
                   r.status_code == 404 and (await db.pedidos.find_one({"_id": ajeno.inserted_id}))["estado"] == "pendiente_pago")
 
-        # --- Envío a cotizar (n1 es Andreani a domicilio: el costo no se conoce al comprar)
+        # --- Envío a cotizar (n1 es envío a otra localidad: el costo no se conoce al comprar)
         r = await estado(n1, "pagado", "pendiente_pago")
         comprobar("con el envío a cotizar no se puede confirmar el pago (409) y nada cambia",
                   r.status_code == 409 and r.json()["detail"]["codigo"] == "envio_pendiente"
@@ -341,7 +345,7 @@ async def main():
                   "$ 4.500" in mensaje and "$ 29.500" in mensaje and n1 in mensaje, mensaje)
         comprobar("…muestra el total original y el cambio en el historial",
                   "Al comprar, el total era $ 25.000" in pagina and "Envío cotizado" in pagina
-                  and "Total: de $ 25.000 a $ 29.500" in pagina)
+                  and "Total: $ 29.500 ($ 25.000 de productos más el envío)" in pagina)
 
         r = await envio({"costo": 5000, "costo_visto": None})
         comprobar("corregir con el costo viejo en pantalla → 409", r.status_code == 409)

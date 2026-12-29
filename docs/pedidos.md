@@ -54,8 +54,9 @@ El cambio de estado se hace desde el panel (ver «Panel de pedidos») o con
   otra recibe 409. Se probó con 25 compras simultáneas.
 - **Vencimiento:** cada 60 segundos el servidor busca pedidos `pendiente_pago` con la reserva
   vencida, los pasa a `vencido` y devuelve las unidades. La duración se configura con
-  `RESERVA_MINUTOS` en `.env` (por defecto 2880 = 48 horas, porque hoy el pago se coordina a
-  mano). Cuando haya pago en línea conviene bajarlo, por ejemplo a 30.
+  `RESERVA_MINUTOS` en `.env` (por defecto 2880 = 48 horas, porque el pago se coordina a mano
+  por correo). La etapa E no lo cambió; con envíos a cotizar conviene revisar si alcanza
+  (ver `docs/correo.md`). Cotizar el envío no extiende la reserva.
 - **Devolución única:** cancelar o vencer devuelve el stock una sola vez, aunque lleguen varias
   órdenes a la vez (se probó con 5 cancelaciones y 3 barridos simultáneos).
 
@@ -141,7 +142,7 @@ modelos `CambioEstadoPanel` y `NotaInterna` rechazan cualquier campo extra (`ext
 
 | Estado | Qué falta |
 |---|---|
-| `pendiente_pago` | Confirmar el pago. Si el envío es por Andreani: cotizarlo antes de cobrar. Si a la reserva le quedan menos de `RESERVA_AVISO_HORAS` (12 por defecto): aviso en rosa. |
+| `pendiente_pago` | Confirmar el pago. Si el envío está a cotizar (otra localidad, moto sin tarifa o un pedido anterior con Andreani): cotizarlo y esperar que quien compra lo acepte antes de cobrar. Si el correo de confirmación no salió: reenviarlo o escribirle. Si a la reserva le quedan menos de `RESERVA_AVISO_HORAS` (12 por defecto): aviso en rosa. |
 | `pagado` | Empezar a prepararlo. |
 | `preparando` | Despacharlo, o coordinar el retiro. |
 
@@ -202,3 +203,14 @@ Usa una base temporal `arzu_pruebas_<aleatorio>` que se borra al terminar, y nun
 Cubre el contrato anterior, las validaciones, la reserva todo o nada, la carrera por la última
 unidad, la idempotencia, las transiciones, la cancelación concurrente, el vencimiento y la
 migración. Las reglas por color están en `pruebas/probar_panel_variantes.py`.
+
+## Etapa E: entregas manuales y correo
+
+- Modalidades nuevas (moto en Córdoba capital, retiro en Nueva Córdoba, otra localidad) y cálculo
+  del total: `docs/checkout.md`.
+- Correos automáticos, reenvío desde el panel y «Responder por correo»: `docs/correo.md`.
+- Estados y transiciones: **sin cambios**. Un pedido con el envío «a cotizar», o cotizado pero sin
+  la aceptación registrada, sigue sin poder pasar a `pagado` (409). La moto con tarifa fija se
+  puede cobrar directamente; si la tienda corrige ese costo (por ejemplo, fuera de Circunvalación),
+  pasa a `cotizado` y vuelve a hacer falta la aceptación.
+- Pedidos anteriores con Andreani: se muestran como se guardaron, sin cambios.

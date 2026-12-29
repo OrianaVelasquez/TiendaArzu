@@ -4,7 +4,6 @@
 //   POST /pedidos/            crea un pedido {nombre, telefono, items[]} (contrato anterior)
 //   POST /checkout/resumen    resumen con precios reales, sin reservar
 //   POST /checkout/pedidos    confirma la compra (datos + entrega)
-//   GET  /checkout/sucursales sucursales de Andreani (etapa 3)
 
 export class ErrorApi extends Error {
   // `detalle`: lo que respondió el servidor en "detail" (texto, lista de
@@ -80,8 +79,4 @@ export function confirmarCheckout(pedido, { clave } = {}) {
     body: JSON.stringify(pedido),
     headers: clave ? { "Idempotency-Key": clave } : {},
   });
-}
-
-export function sucursalesAndreani(codigoPostal) {
-  return pedir(`/checkout/sucursales?codigo_postal=${encodeURIComponent(codigoPostal)}`);
 }

@@ -51,3 +51,6 @@ static/fotos/pulsera-perlas-mano-*
 
 # Fotos subidas en desarrollo (almacenamiento local del panel)
 media_local/
+
+# Correos simulados en desarrollo (contienen datos de pedidos de prueba)
+correo_local/

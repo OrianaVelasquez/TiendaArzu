@@ -1329,3 +1329,14 @@ select.campo__control {
 .producto-fila__colores { display: block; color: var(--cacao-suave); font-size: var(--t-chico); font-weight: 400; }
 .stock__color { display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.35rem; color: var(--cacao-suave); }
 .papelera-nota--alerta { margin: 0 0 1.25rem; color: var(--cacao); background: var(--rosa-claro); border-color: #e7c2b4; }
+
+/* ---------- Etapa E: correos automáticos y respuesta por correo ---------- */
+.tarjeta--correos { order: 4; }
+.correos { display: grid; gap: 1rem; margin: 0.9rem 0 0; padding: 0; list-style: none; }
+.correo + .correo { padding-top: 1rem; border-top: 1px solid var(--tarjeta-borde); }
+.correo__nombre { font-weight: 700; margin-bottom: 0.2rem; }
+.correo .envio__estado { font-weight: 400; }
+.correo__cuando { color: var(--cacao-suave); font-size: var(--t-sm); margin-top: 0.2rem; }
+.correo .boton { margin-top: 0.6rem; }
+.acciones--cliente { margin-top: 1rem; }
+.historial__paso--correo .historial__cuenta { background: var(--papel); border-color: var(--verde-hondo); border-radius: 3px; }

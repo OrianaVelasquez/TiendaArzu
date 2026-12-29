@@ -16,6 +16,7 @@ from pathlib import Path
 
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
+os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402

@@ -15,6 +15,7 @@ from pathlib import Path
 
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
+os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
@@ -50,13 +51,14 @@ async def cantidad_pedidos():
     return await db.pedidos.count_documents({})
 
 
-DOMICILIO = {"metodo": "andreani_domicilio", "direccion": {
-    "codigo_postal": "x5000abc", "provincia": "Córdoba", "localidad": "  Córdoba ",
+# Etapa E: Andreani ya no se ofrece. Otra localidad pide la dirección completa;
+# la moto, calle y número dentro de Circunvalación (Córdoba capital).
+DOMICILIO = {"metodo": "otra_localidad", "direccion": {
+    "codigo_postal": "x5000abc", "provincia": "Córdoba", "localidad": "  Villa Allende ",
     "calle": "Av. Hipólito Yrigoyen", "numero": "123", "piso": "4", "departamento": "B",
     "referencias": "Timbre 4B"}}
-SUCURSAL = {"metodo": "andreani_sucursal", "direccion": {
-    "codigo_postal": "5000", "provincia": "Córdoba", "localidad": "Córdoba",
-    "calle": "No debería guardarse", "numero": "1"}}
+SUCURSAL = {"metodo": "moto", "dentro_circunvalacion": True, "direccion": {
+    "provincia": "Salta", "localidad": "Otra", "calle": "Bv. San Juan", "numero": "1"}}
 RETIRO = {"metodo": "retiro", "direccion": {"codigo_postal": "5000", "provincia": "Córdoba",
                                             "localidad": "Córdoba", "calle": "No va", "numero": "1"}}
 
@@ -100,16 +102,21 @@ async def main():
         comprobar("resumen: nombre, foto, color, cantidad, unitario y subtotal",
                   d["items"][0] == {**d["items"][0], "nombre": "Aros Sol", "foto": "/static/x.webp", "color": "#d4af37",
                                     "cantidad": 2, "precio_unitario": 1500, "subtotal": 3000})
-        comprobar("resumen sin método: envío sin elegir", d["envio"]["estado"] == "sin_elegir" and d["total"] == 5000)
+        comprobar("resumen sin método: envío sin elegir y sin total", d["envio"]["estado"] == "sin_elegir"
+                  and d["total"] is None and d["total_confirmado"] is False)
         comprobar("el resumen no reserva stock", await stock(a) == 5 and await stock(b) == 1)
 
         r = await c.post("/checkout/resumen", json={"items": [{"producto_id": a, "cantidad": 1}], "metodo": "retiro"})
         comprobar("resumen retiro: envío $0", r.json()["envio"]["costo"] == 0 and r.json()["envio"]["estado"] == "sin_costo")
-        for metodo in ("andreani_domicilio", "andreani_sucursal"):
+        for metodo in ("otra_localidad", "moto"):   # moto sin COSTO_ENVIO_MOTO: a cotizar
             r = await c.post("/checkout/resumen", json={"items": [{"producto_id": a, "cantidad": 1}], "metodo": metodo})
             e = r.json()["envio"]
-            comprobar(f"resumen {metodo}: costo a cotizar, sin precio inventado",
-                      e["costo"] is None and e["estado"] == "a_cotizar" and r.json()["total"] == 1500)
+            comprobar(f"resumen {metodo}: costo a cotizar, sin precio inventado y total a confirmar",
+                      e["costo"] is None and e["estado"] == "a_cotizar" and r.json()["total"] is None
+                      and r.json()["subtotal"] == 1500)
+        for metodo in ("andreani_domicilio", "andreani_sucursal"):
+            r = await c.post("/checkout/resumen", json={"items": [{"producto_id": a, "cantidad": 1}], "metodo": metodo})
+            comprobar(f"resumen {metodo}: ya no se ofrece → 422", r.status_code == 422)
 
         r = await c.post("/checkout/resumen", json={"items": [
             {"producto_id": agotado, "cantidad": 1}, {"producto_id": b, "cantidad": 2},
@@ -123,8 +130,7 @@ async def main():
         comprobar("resumen sin productos → 422", r.status_code == 422)
 
         r = await c.get("/checkout/sucursales", params={"codigo_postal": "5000"})
-        comprobar("sucursales: avisa que Andreani no está conectado, sin datos ficticios",
-                  r.status_code == 200 and r.json()["disponible"] is False and r.json()["sucursales"] == [])
+        comprobar("ya no existe la consulta de sucursales de Andreani", r.status_code == 404)
 
         # --- Campos obligatorios y validaciones ---------------------------------
         n0 = await cantidad_pedidos()
@@ -133,18 +139,24 @@ async def main():
             "nombre sin apellido": {"nombre": "Clienta"},
             "sin email": {"email": None},
             "email inválido": {"email": "no-es-mail"},
-            "sin DNI": {"dni": ""},
             "DNI corto": {"dni": "123"},
             "sin teléfono": {"telefono": ""},
             "teléfono inválido": {"telefono": "123"},
             "sin método de entrega": {"entrega": None},
             "método inexistente": {"entrega": {"metodo": "drone"}},
-            "domicilio sin dirección": {"entrega": {"metodo": "andreani_domicilio"}},
+            "Andreani a domicilio ya no se ofrece": {"entrega": {**DOMICILIO, "metodo": "andreani_domicilio"}},
+            "Andreani a sucursal ya no se ofrece": {"entrega": {**DOMICILIO, "metodo": "andreani_sucursal"}},
+            "domicilio sin dirección": {"entrega": {"metodo": "otra_localidad"}},
+            "otra localidad sin código postal": {"entrega": {**DOMICILIO, "direccion": {**DOMICILIO["direccion"], "codigo_postal": ""}}},
+            "otra localidad sin provincia": {"entrega": {**DOMICILIO, "direccion": {**DOMICILIO["direccion"], "provincia": None}}},
+            "otra localidad sin localidad": {"entrega": {**DOMICILIO, "direccion": {**DOMICILIO["direccion"], "localidad": None}}},
+            "moto sin dirección": {"entrega": {"metodo": "moto", "dentro_circunvalacion": True}},
+            "moto sin calle": {"entrega": {**SUCURSAL, "direccion": {**SUCURSAL["direccion"], "calle": " "}}},
+            "moto sin declarar Circunvalación": {"entrega": {**SUCURSAL, "dentro_circunvalacion": False}},
             "domicilio sin calle": {"entrega": {**DOMICILIO, "direccion": {**DOMICILIO["direccion"], "calle": ""}}},
             "domicilio sin número": {"entrega": {**DOMICILIO, "direccion": {**DOMICILIO["direccion"], "numero": None}}},
             "código postal inválido": {"entrega": {**DOMICILIO, "direccion": {**DOMICILIO["direccion"], "codigo_postal": "50"}}},
             "provincia inventada": {"entrega": {**DOMICILIO, "direccion": {**DOMICILIO["direccion"], "provincia": "Narnia"}}},
-            "sucursal sin localidad": {"entrega": {**SUCURSAL, "direccion": {**SUCURSAL["direccion"], "localidad": " "}}},
             "notas demasiado largas": {"notas": "x" * 501},
             "cantidad cero": {"items": [{"producto_id": a, "cantidad": 0}]},
         }
@@ -163,9 +175,9 @@ async def main():
         r = await c.post("/checkout/pedidos", json=compra((a, 2, "#D4AF37"), entrega=DOMICILIO, notas="Es\x07 para regalo"))
         d = r.json()
         comprobar("domicilio: 201 con número ARZ", r.status_code == 201 and d["numero"].startswith("ARZ-"), r.text)
-        comprobar("domicilio: total = productos, envío a cotizar",
-                  d["subtotal"] == 3000 and d["costo_envio"] is None and d["total"] == 3000
-                  and d["entrega"]["costo_estado"] == "a_cotizar")
+        comprobar("otra localidad: productos 3000, envío a cotizar, total a confirmar (None)",
+                  d["subtotal"] == 3000 and d["costo_envio"] is None and d["total"] is None
+                  and d["total_confirmado"] is False and d["entrega"]["costo_estado"] == "a_cotizar")
         comprobar("la respuesta no expone datos personales",
                   not ({"nombre", "telefono", "email", "dni", "comprador"} & set(d)) and "direccion" not in d["entrega"])
         comprobar("domicilio: stock reservado (5 → 3)", await stock(a) == 3)
@@ -174,12 +186,12 @@ async def main():
                   doc["comprador"] == {"nombre": "Clienta Prueba", "telefono": "351 234 5678",
                                        "email": "clienta@ejemplo.com", "dni": "30123456"}, doc["comprador"])
         comprobar("guarda dirección normalizada",
-                  doc["entrega"]["direccion"] == {"codigo_postal": "X5000ABC", "provincia": "Córdoba", "localidad": "Córdoba",
+                  doc["entrega"]["direccion"] == {"codigo_postal": "X5000ABC", "provincia": "Córdoba", "localidad": "Villa Allende",
                                                   "calle": "Av. Hipólito Yrigoyen", "numero": "123", "piso": "4",
                                                   "departamento": "B", "referencias": "Timbre 4B"}, doc["entrega"]["direccion"])
-        comprobar("guarda método, proveedor y costo pendiente",
-                  doc["entrega"]["metodo"] == "andreani_domicilio" and doc["entrega"]["proveedor"] == "andreani"
-                  and doc["entrega"]["costo_estado"] == "a_cotizar" and doc["entrega"]["sucursal"] is None)
+        comprobar("guarda método, sin proveedor y costo pendiente",
+                  doc["entrega"]["metodo"] == "otra_localidad" and doc["entrega"]["proveedor"] is None
+                  and doc["entrega"]["costo_estado"] == "a_cotizar" and doc["entrega"]["costo"] is None)
         comprobar("pedido de checkout: estado, reserva, historial y origen",
                   doc["estado"] == "pendiente_pago" and doc["stock_estado"] == "reservado" and doc["reserva_vence"]
                   and len(doc["historial"]) == 1 and doc["origen"] == "checkout" and doc["subtotal"] == 3000)
@@ -188,12 +200,16 @@ async def main():
 
         r = await c.post("/checkout/pedidos", json=compra((a, 1), entrega=SUCURSAL))
         doc = await db.pedidos.find_one({"_id": ObjectId(r.json()["id"])})
-        comprobar("sucursal: 201, guarda la zona y descarta la calle",
-                  r.status_code == 201 and doc["entrega"]["direccion"] == {"codigo_postal": "5000", "provincia": "Córdoba",
-                                                                          "localidad": "Córdoba"}, doc["entrega"])
-        r2 = await c.post("/checkout/pedidos", json=compra((a, 1), entrega={**SUCURSAL, "sucursal_id": "INVENTADA-1"}))
+        comprobar("moto: 201, siempre Córdoba capital aunque llegue otra provincia",
+                  r.status_code == 201 and doc["entrega"]["direccion"] == {"provincia": "Córdoba", "localidad": "Córdoba",
+                                                                          "calle": "Bv. San Juan", "numero": "1"}, doc["entrega"])
+        comprobar("moto: guarda la declaración de Circunvalación y queda a cotizar sin COSTO_ENVIO_MOTO",
+                  doc["entrega"]["dentro_circunvalacion"] is True and doc["entrega"]["costo_estado"] == "a_cotizar"
+                  and doc["entrega"]["costo"] is None)
+        r2 = await c.post("/checkout/pedidos", json=compra((a, 1), dni="", entrega={**SUCURSAL, "sucursal_id": "INVENTADA-1"}))
         doc2 = await db.pedidos.find_one({"_id": ObjectId(r2.json()["id"])})
-        comprobar("sucursal: no guarda una sucursal que no se puede verificar", doc2["entrega"]["sucursal"] is None)
+        comprobar("DNI opcional: sin DNI se crea igual y se guarda vacío",
+                  r2.status_code == 201 and doc2["comprador"]["dni"] is None and "sucursal_id" not in doc2["entrega"])
         await servicio.cambiar_estado(ObjectId(r2.json()["id"]), "cancelado", usuario="pruebas")
 
         r = await c.post("/checkout/pedidos", json=compra((b, 1), entrega=RETIRO))

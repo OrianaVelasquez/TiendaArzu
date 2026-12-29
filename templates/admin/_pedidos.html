@@ -21,7 +21,7 @@
   <li class="pedidos-mini__fila">
     <a class="pedidos-mini__numero" href="/admin/pedidos/{{ f.ref }}">{{ f.numero }}</a>
     <span class="pedidos-mini__cliente">{{ f.cliente }}</span>
-    <span class="pedidos-mini__total">{{ f.total | pesos }}</span>
+    <span class="pedidos-mini__total">{% if f.total_pendiente %}A confirmar{% else %}{{ f.total | pesos }}{% endif %}</span>
     <span class="pedidos-mini__estado">{{ estado(f.estado, f.estado_nombre) }}</span>
     <span class="pedidos-mini__cuando">{{ f.creado | fecha_corta }}</span>
   </li>

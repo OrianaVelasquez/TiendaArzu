@@ -23,6 +23,7 @@ from pathlib import Path
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 CARPETA = Path(tempfile.mkdtemp(prefix="arzu_productos_"))
 os.environ["MONGODB_DB"] = BASE
+os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
 os.environ["MEDIA_LOCAL_DIR"] = str(CARPETA)
 os.environ["ALMACENAMIENTO"] = "local"
 os.environ["ENTORNO"] = "desarrollo"

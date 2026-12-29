@@ -78,11 +78,15 @@ async def resumir(items: list[ItemPedido], metodo: str | None = None) -> dict:
         lineas.append(linea)
 
     envio = await envios.cotizar(metodo)
+    # Sin costo de envío conocido no hay total: nunca se muestra un total que
+    # sume un envío que todavía no existe (queda "a confirmar").
+    conocido = envio["costo"] is not None
     return {
         "items": lineas,
         "subtotal": subtotal,
         "envio": {"metodo": metodo, "nombre": envios.METODOS.get(metodo, {}).get("nombre"), **envio},
-        "total": subtotal + (envio["costo"] or 0),
+        "total": subtotal + envio["costo"] if conocido else None,
+        "total_confirmado": conocido,
         "problemas": list(dict.fromkeys(problemas)),   # sin repetidos, en orden
         "listo": not problemas,
     }

@@ -30,6 +30,8 @@ ACCIONES = {
     "pedido_nota": "Agregó una nota interna a un pedido",
     "pedido_envio": "Cargó el costo de envío de un pedido",
     "pedido_envio_aceptado": "Registró que quien compra aceptó el costo de envío",
+    # Etapa E: correos. El detalle guarda el número, a quién y el resultado; nunca la dirección.
+    "pedido_correo_reenviado": "Reenvió un correo de un pedido",
     "medio_subido": "Subió una foto",
     "medio_reemplazado": "Reemplazó una foto",
     "medio_alt": "Cambió el texto alternativo de una foto",
@@ -110,6 +112,11 @@ def _resumen(evento: dict) -> str | None:
     if evento["accion"] == "pedido_envio" and detalle.get("numero"):
         from servicios.panel_pedidos import pesos
         return f"{detalle['numero']}: envío {pesos(detalle.get('costo'))}, total {pesos(detalle.get('total'))}"
+    if evento["accion"] == "pedido_correo_reenviado" and detalle.get("numero"):
+        a_quien = "a quien compra" if detalle.get("destino") == "cliente" else "a la tienda"
+        resultado = {"enviado": "enviado", "fallido": "falló", "sin_configurar": "sin configurar"}.get(
+            detalle.get("resultado"), detalle.get("resultado"))
+        return f"{detalle['numero']}: {a_quien}, {resultado}"
     if evento["accion"] in ("pedido_nota", "pedido_envio_aceptado") and detalle.get("numero"):
         return detalle["numero"]
     if evento["accion"].startswith("medio_") and detalle.get("nombre"):

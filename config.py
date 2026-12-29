@@ -86,3 +86,34 @@ IMAGEN_LOTE = _entero("IMAGEN_LOTE", 10)                  # fotos por tanda
 IMAGEN_MAX_MEGAPIXELES = _entero("IMAGEN_MAX_MEGAPIXELES", 40)
 SUBIDAS_POR_HORA = _entero("SUBIDAS_POR_HORA", 120)       # por cuenta y por IP
 PAPELERA_DIAS = _entero("PAPELERA_DIAS", 30)              # después se borran del todo
+
+# ------------------------------------- Entregas y correo (etapa E)
+# Costo fijo del envío en moto dentro de Circunvalación (Córdoba capital), en
+# pesos enteros. Sin valor (o con un valor que no es un número entero mayor que
+# cero), la moto queda "a cotizar": la tienda nunca inventa un precio.
+COSTO_ENVIO_MOTO = _entero("COSTO_ENVIO_MOTO", 0) or None
+
+# Dirección pública del sitio, para el enlace al pedido en el correo de la
+# tienda (por ejemplo https://arzu.com.ar). Sin valor, el correo muestra solo
+# la ruta del panel.
+SITIO_URL = os.environ.get("SITIO_URL", "").strip().rstrip("/")
+
+# Correos automáticos (ver docs/correo.md):
+#   gmail      → Gmail API por HTTPS con OAuth2. Necesita las cuatro variables
+#                GMAIL_* y CORREO_REMITENTE; si falta alguna, no se conecta.
+#   simulado   → no sale nada: cada correo se guarda como archivo .eml en
+#                CORREO_LOCAL_DIR para revisarlo (desarrollo y pruebas).
+#   desactivado→ no se genera nada; el pedido queda con el correo "sin enviar".
+# Sin valor: simulado en desarrollo; en producción, gmail si están las
+# credenciales y desactivado si no.
+CORREO_MODO = os.environ.get("CORREO_MODO", "").strip().lower()
+CORREO_LOCAL_DIR = os.environ.get("CORREO_LOCAL_DIR", "").strip() or "correo_local"
+# Cuenta de Gmail de la tienda: envía los correos y recibe las respuestas
+CORREO_REMITENTE = os.environ.get("CORREO_REMITENTE", "").strip()
+CORREO_NOMBRE = os.environ.get("CORREO_NOMBRE", "").strip() or "Arzú"
+# A dónde llega el aviso de cada pedido nuevo (por defecto, la misma cuenta)
+CORREO_TIENDA = os.environ.get("CORREO_TIENDA", "").strip() or CORREO_REMITENTE
+# OAuth2 de Google (solo en el servidor, nunca en Git ni en el navegador)
+GMAIL_CLIENT_ID = os.environ.get("GMAIL_CLIENT_ID", "").strip()
+GMAIL_CLIENT_SECRET = os.environ.get("GMAIL_CLIENT_SECRET", "").strip()
+GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "").strip()

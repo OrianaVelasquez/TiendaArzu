@@ -17,7 +17,7 @@ from bson import ObjectId
 
 import config
 from database import db
-from servicios.pedidos import PAGADOS, TRANSICIONES, ahora, envio_pendiente
+from servicios.pedidos import COTIZABLES, PAGADOS, TRANSICIONES, ahora, envio_pendiente
 
 # Hora de Argentina (UTC-3, sin horario de verano)
 ARGENTINA = timezone(timedelta(hours=-3))
@@ -152,6 +152,59 @@ def whatsapp(telefono: str | None) -> str | None:
     return "549" + digitos
 
 
+def mailto(email: str, asunto: str, cuerpo: str | None = None) -> str:
+    """Enlace mailto: con asunto y texto inicial (se editan antes de enviar)."""
+    enlace = f"mailto:{quote(email, safe='@')}?subject={quote(asunto)}"
+    return enlace + (f"&body={quote(cuerpo)}" if cuerpo else "")
+
+
+# ---------------------------------------------------------------------------
+# Correos automáticos (etapa E)
+# ---------------------------------------------------------------------------
+def estado_correos(p: dict, momento: datetime | None = None) -> list[dict] | None:
+    """Cómo están los correos del pedido. None: pedido anterior a los correos."""
+    from servicios.correo import ENVIANDO_VENCE, NOMBRES_DESTINO, SIN_REENVIO
+    correos = p.get("correos")
+    if not isinstance(correos, dict):
+        return None
+    momento = momento or ahora()
+    salida = []
+    for destino in ("cliente", "tienda"):
+        c = correos.get(destino)
+        if not isinstance(c, dict):
+            continue
+        estado = c.get("estado") or "pendiente"
+        ultimo = c.get("ultimo_intento")
+        colgado = estado == "enviando" and (not ultimo or _utc(ultimo) < momento - ENVIANDO_VENCE)
+        prueba = c.get("modo") in ("simulado", "prueba")
+        if estado == "enviado":
+            texto = "Generado en modo de prueba: no salió ningún correo real." if prueba else "Enviado."
+            tono = "espera" if prueba else "listo"
+        elif estado == "enviando" and not colgado:
+            texto, tono = "Enviándose…", "espera"
+        elif colgado:
+            texto, tono = "El envío se interrumpió: no sabemos si salió.", "falta"
+        elif estado == "fallido":
+            texto, tono = f"No se pudo enviar. {c.get('error') or ''}".strip(), "falta"
+        elif estado == "sin_configurar":
+            texto, tono = f"No se envió: {c.get('error') or 'el correo no está configurado.'}", "falta"
+        else:
+            texto, tono = "Todavía no se envió.", "falta"
+        salida.append({
+            "destino": destino,
+            "nombre": NOMBRES_DESTINO[destino],
+            "estado": estado,
+            "texto": texto,
+            "tono": tono,
+            "enviado": c.get("enviado") if estado == "enviado" else None,
+            "ultimo_intento": ultimo,
+            "intentos": int(c.get("intentos") or 0),
+            "puede_reenviar": (estado != "enviando" or colgado) and p.get("estado") not in SIN_REENVIO,
+            "boton": "Reenviar" if estado == "enviado" else "Volver a intentar",
+        })
+    return salida
+
+
 # ---------------------------------------------------------------------------
 # Qué pide atención en cada pedido
 # ---------------------------------------------------------------------------
@@ -174,6 +227,9 @@ def atencion(pedido: dict, momento: datetime | None = None) -> list[dict]:
                 motivos.append({"clave": "por_vencer", "urgente": True,
                                 "texto": f"La reserva vence {relativo(vence, momento)}"})
         entrega = pedido.get("entrega") or {}
+        if ((pedido.get("correos") or {}).get("cliente") or {}).get("estado") in ("fallido", "sin_configurar"):
+            motivos.append({"clave": "correo", "urgente": False,
+                            "texto": "El correo de confirmación no salió: reenvialo o escribile"})
         if entrega.get("costo_estado") == "a_cotizar":
             motivos.append({"clave": "cotizar", "urgente": False,
                             "texto": "Cotizar el envío y avisar el costo antes de cobrar"})
@@ -260,7 +316,7 @@ def _consulta(f: dict, *, con_estado: bool = True) -> dict:
 
 
 PROYECCION_LISTA = {
-    "numero": 1, "creado": 1, "estado": 1, "stock_estado": 1, "reserva_vence": 1,
+    "numero": 1, "creado": 1, "estado": 1, "stock_estado": 1, "reserva_vence": 1, "correos.cliente.estado": 1,
     "comprador.nombre": 1, "nombre": 1, "items.cantidad": 1, "total": 1,
     "entrega.metodo": 1, "entrega.nombre": 1, "entrega.costo_estado": 1, "entrega.costo_aceptado": 1,
 }
@@ -275,6 +331,8 @@ def _fila(p: dict, momento: datetime) -> dict:
         "cliente": (p.get("comprador") or {}).get("nombre") or p.get("nombre") or "Sin nombre",
         "unidades": sum(int(i.get("cantidad") or 0) for i in items),
         "total": p.get("total"),
+        # Envío sin costo todavía: el total se muestra "a confirmar"
+        "total_pendiente": (p.get("entrega") or {}).get("costo_estado") == "a_cotizar",
         "estado": p.get("estado"),
         "estado_nombre": NOMBRES_ESTADO.get(p.get("estado"), p.get("estado") or "Sin estado"),
         "entrega": (p.get("entrega") or {}).get("nombre"),
@@ -408,7 +466,10 @@ def detalle(p: dict) -> dict:
             titulo, texto = "Envío aceptado", f"Quien compra aceptó el envío de {pesos(e.get('costo'))}."
         elif e.get("costo_anterior") is None:
             titulo = "Envío cotizado"
-            texto = f"Envío: {pesos(e.get('costo'))}. Total: de {pesos(e.get('total_anterior'))} a {pesos(e.get('total'))}."
+            # Antes de cotizar, el total guardado eran solo los productos:
+            # no se presenta como un "total anterior".
+            texto = (f"Envío: {pesos(e.get('costo'))}. Total: {pesos(e.get('total'))} "
+                     f"({pesos(e.get('total_anterior'))} de productos más el envío).")
         else:
             titulo = "Envío corregido"
             texto = (f"Envío: de {pesos(e.get('costo_anterior'))} a {pesos(e.get('costo'))}. "
@@ -416,6 +477,20 @@ def detalle(p: dict) -> dict:
         historial.append({"estado": "envio", "estado_nombre": titulo, "fecha": e.get("fecha"), "motivo": texto,
                           "origen": ORIGENES.get(e.get("origen"), e.get("origen") or ""),
                           "usuario": e.get("usuario")})
+    # Y los correos automáticos y sus reenvíos
+    for c in p.get("correos_historial") or []:
+        a_quien = "a quien compra" if c.get("destino") == "cliente" else "a la tienda"
+        reenvio = "reenviado" if c.get("reenvio") else "enviado"
+        if c.get("estado") == "enviado":
+            titulo = f"Correo {reenvio} {a_quien}"
+            texto = ("Modo de prueba: no salió ningún correo real." if c.get("modo") in ("simulado", "prueba")
+                     else None)
+        else:
+            titulo = f"Correo {a_quien}: no se envió"
+            texto = c.get("error")
+        historial.append({"estado": "correo", "estado_nombre": titulo, "fecha": c.get("fecha"), "motivo": texto,
+                          "origen": ORIGENES.get(c.get("origen"), c.get("origen") or ""),
+                          "usuario": c.get("usuario")})
     historial.sort(key=lambda h: _utc(h["fecha"]) if h.get("fecha") else momento)
     telefono = comprador.get("telefono") or p.get("telefono")
     numero_wa = whatsapp(telefono)
@@ -428,6 +503,13 @@ def detalle(p: dict) -> dict:
             f"¡Hola{' ' + nombre if nombre else ''}! El envío de tu pedido {numero} cuesta "
             f"{pesos(p.get('costo_envio'))}. El total queda en {pesos(p.get('total'))} "
             f"({pesos(p.get('subtotal'))} de productos más el envío). ¿Lo confirmás?"))
+    email = comprador.get("email")
+    aviso_correo = None
+    if email and entrega.get("costo_estado") == "cotizado" and entrega.get("costo_aceptado") is False:
+        aviso_correo = mailto(email, f"Costo de envío de tu pedido {numero}", (
+            f"¡Hola{' ' + nombre if nombre else ''}!\n\nEl envío de tu pedido {numero} cuesta "
+            f"{pesos(p.get('costo_envio'))}. El total queda en {pesos(p.get('total'))} "
+            f"({pesos(p.get('subtotal'))} de productos más el envío).\n\n¿Lo confirmás?\n"))
     notas = sorted(p.get("notas_internas") or [], key=lambda n: n.get("fecha") or momento, reverse=True)
     return {
         "_id": str(p["_id"]),
@@ -451,26 +533,36 @@ def detalle(p: dict) -> dict:
             "nombre": comprador.get("nombre") or p.get("nombre"),
             "telefono": telefono,
             "whatsapp": f"https://wa.me/{numero_wa}" if numero_wa else None,
-            "email": comprador.get("email"),
+            "email": email,
             "dni": comprador.get("dni"),
+            # Abre el programa de correo con el destinatario y el número de pedido
+            "responder": mailto(email, f"Tu pedido {numero} en {config.CORREO_NOMBRE}",
+                                f"¡Hola{' ' + nombre if nombre else ''}!\n\nTe escribimos por tu pedido {numero}.\n\n")
+                         if email else None,
         },
+        "correos": estado_correos(p, momento),
         "productos": items,
         "precios_completos": all(i["precio"] is not None for i in items),
         "subtotal": p.get("subtotal"),
         "costo_envio": p.get("costo_envio"),
         "total": p.get("total"),
+        "total_pendiente": entrega.get("costo_estado") == "a_cotizar",
         "entrega": {
             "metodo": entrega.get("metodo"),
             "nombre": entrega.get("nombre"),
+            # Pedidos anteriores a la etapa E (Andreani): se muestran como se guardaron
+            "anterior": entrega.get("proveedor") == "andreani" or str(entrega.get("metodo") or "").startswith("andreani"),
+            "dentro_circunvalacion": bool(entrega.get("dentro_circunvalacion")),
             "direccion": entrega.get("direccion") or {},
             "costo_estado": entrega.get("costo_estado"),
             "costo": entrega.get("costo"),
             "costo_aceptado": entrega.get("costo_aceptado"),
             "cotizacion": entrega.get("cotizacion"),
             # Se puede cargar o corregir el costo mientras el pedido espera el pago
-            "cotizable": estado == "pendiente_pago" and entrega.get("costo_estado") in ("a_cotizar", "cotizado")
+            "cotizable": estado == "pendiente_pago" and entrega.get("costo_estado") in COTIZABLES
                          and p.get("subtotal") is not None,
             "aviso_whatsapp": aviso_envio,
+            "aviso_correo": aviso_correo,
         } if entrega else None,
         "total_original": p.get("total_original"),
         "nota_cliente": p.get("notas"),
