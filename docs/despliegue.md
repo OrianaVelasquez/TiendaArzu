@@ -73,12 +73,7 @@ se cambian con un commit revisado, no desde el panel.
 |---|---|
 | `MONGODB_URL` | Conexión a Atlas, con el usuario de Render. Secreta. |
 | `SECRET_KEY` | Firma de las sesiones del panel. Secreta. |
-
-**Recomendada para evitar configuraciones accidentales:**
-
-| Variable | Qué es |
-|---|---|
-| `MONGODB_DB` | Fijada en `render.yaml`: `arzu_staging`. Sin ella el servidor arranca igual, pero usa `mi_tienda`, la base real. |
+| `MONGODB_DB` | Fijada en `render.yaml`: `arzu_staging`. Desde la etapa F no hay base por defecto: si falta o está vacía, el servidor se detiene al arrancar con el error «Falta la variable MONGODB_DB» en vez de usar `mi_tienda`. Lo mismo en la computadora propia (va en `.env`). |
 
 **Necesaria para confiar en el proxy configurado:**
 
@@ -104,7 +99,8 @@ se cambian con un commit revisado, no desde el panel.
 `RESERVA_AVISO_HORAS`, `STOCK_BAJO`, `TIENDA_ID`, `SESION_HORAS`, `SESION_INACTIVIDAD_MINUTOS`,
 `LOGIN_INTENTOS_USUARIO`, `LOGIN_INTENTOS_IP`, `LOGIN_VENTANA_MINUTOS`,
 `INTERVALO_LIMPIEZA_SEGUNDOS`, `IMAGEN_MAX_MB`, `IMAGEN_LOTE`, `IMAGEN_MAX_MEGAPIXELES`,
-`SUBIDAS_POR_HORA`, `PAPELERA_DIAS`.
+`SUBIDAS_POR_HORA`, `PAPELERA_DIAS`, `PEDIDOS_POR_IP_15_MIN`, `PEDIDOS_POR_IP_DIA` (límite de
+pedidos del checkout; ver `docs/pedidos.md`).
 
 **No definir en Render:**
 
@@ -117,8 +113,8 @@ se cambian con un commit revisado, no desde el panel.
 
 Render recibe las visitas en su propio proxy y se las pasa a la aplicación. La aplicación ve la IP
 del proxy, no la de quien visita; la real llega en la cabecera `X-Forwarded-For`. El panel usa esa
-IP en el límite de ingresos fallidos por IP (`LOGIN_INTENTOS_IP`), en el límite de subidas de fotos
-y en la auditoría.
+IP en el límite de ingresos fallidos por IP (`LOGIN_INTENTOS_IP`), en el límite de subidas de fotos,
+en el límite de pedidos del checkout (`PEDIDOS_POR_IP_*`) y en la auditoría.
 
 **Por qué no `--forwarded-allow-ips="*"`.** Con `*`, uvicorn toma la **primera** dirección de
 `X-Forwarded-For`. Los proxies **agregan** su entrada al final y no borran lo que mandó el
@@ -183,7 +179,13 @@ ingreso al panel durante la ventana de 15 minutos.
   - si un correo quedó a medio enviar, queda «enviando» y se puede reintentar desde el panel a
     los 10 minutos. No hay reintento automático.
 - **Sin consola ni comandos previos al despliegue.** Las herramientas de `herramientas/` se corren
-  desde la computadora propia, apuntando a la base que corresponda.
+  desde la computadora propia, apuntando a la base que corresponda. Antes de hacer nada muestran
+  la base y el servidor de destino; si la base es `mi_tienda`, piden escribir `mi_tienda` para
+  confirmar (cualquier otra respuesta cancela sin cambios). Los modos que solo muestran (por
+  ejemplo `migrar_pedidos.py` sin `--aplicar`) informan el destino sin pedir confirmación.
+- **Varios procesos o reinicios.** Los límites (ingresos, subidas, pedidos) se cuentan en MongoDB,
+  no en la memoria del proceso: siguen valiendo después de un reinicio o de que el servicio
+  duerma.
 - **Memoria limitada.** Procesar fotos grandes consume mucha memoria. Al conectar R2 hay que probar
   subidas de fotos grandes y, si el servicio se reinicia, bajar `IMAGEN_MAX_MEGAPIXELES`.
 - **Registros.** Render guarda los registros por un tiempo limitado. Los pedidos y la auditoría
@@ -201,7 +203,7 @@ Después de cargar las variables, Render reinicia el servicio y el nuevo modo se
 Sin R2, el panel muestra que el almacenamiento no está disponible y no deja subir fotos. La tienda
 sigue mostrando las fotos de `static/fotos/` que están en el repositorio. Para conectar R2 (instalar
 `boto3`, crear los buckets, el token y el dominio público): `docs/imagenes.md`. Recién con R2
-conectado se puede hacer la etapa F (importar `static/fotos/` a la biblioteca).
+conectado se puede hacer la etapa de importación de fotos (`static/fotos/` a la biblioteca).
 
 Las fotos de `static/fotos/` que el `.gitignore` marca como «no usadas» no se suben: en Render no
 existen. Antes de pasar a la base real hay que confirmar que ningún producto de esa base apunta a
@@ -212,6 +214,7 @@ una de ellas.
 1. El build usa la versión de `.python-version` y termina sin errores.
 2. La tienda carga en el teléfono y en la computadora.
 3. Una compra de prueba crea el pedido; sin Gmail, el correo queda «sin configurar».
+   `POST /pedidos/` responde 410 (retirada en la etapa F).
 4. Ingreso al panel con la cuenta de staging; verificación de la IP (ver «Proxy de Render»).
 5. El panel no deja subir fotos y explica por qué.
 6. Las direcciones `http://` redirigen o responden por `https://` y la cookie del panel funciona.

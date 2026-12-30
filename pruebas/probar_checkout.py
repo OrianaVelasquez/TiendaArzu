@@ -16,6 +16,8 @@ from pathlib import Path
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
 os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
+# Límite de pedidos por IP muy alto: las pruebas crean muchos pedidos desde la misma IP
+os.environ["PEDIDOS_POR_IP_15_MIN"] = os.environ["PEDIDOS_POR_IP_DIA"] = "100000"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
@@ -265,12 +267,13 @@ async def main():
         comprobar("12 compradores por la última unidad: gana uno", codigos.count(201) == 1 and codigos.count(409) == 11, codigos)
         comprobar("el stock no queda negativo", await stock(ultima) == 0)
 
-        # --- Convivencia con la etapa 1 -----------------------------------------
+        # --- POST /pedidos/ de la etapa 1: retirada en la etapa F ------------------
+        antes = (await db.pedidos.count_documents({}), await stock(a))
         r = await c.post("/pedidos/", json={"nombre": "Viejo Formato", "telefono": "11 2345 6789",
                                             "items": [{"producto_id": a, "cantidad": 1, "color": None}]})
-        comprobar("POST /pedidos/ anterior sigue funcionando", r.status_code == 201 and {"id", "total", "numero"} <= set(r.json()))
-        doc = await db.pedidos.find_one({"_id": ObjectId(r.json()["id"])})
-        comprobar("el pedido anterior no lleva campos del checkout", "entrega" not in doc and doc["origen"] == "carrito")
+        comprobar("POST /pedidos/ anterior responde 410 y apunta al checkout",
+                  r.status_code == 410 and r.json()["detail"].get("usar") == "/checkout/pedidos", r.text)
+        comprobar("…sin crear pedido ni reservar stock", (await db.pedidos.count_documents({}), await stock(a)) == antes)
         r = await c.get("/pedidos/")
         comprobar("ver pedidos sigue pidiendo sesión", r.status_code == 401)
         r = await c.get(f"/pedidos/{d['numero']}")

@@ -107,7 +107,7 @@ pedido: MongoDB las ordena, así que un pedido no puede colarse entre el control
 | `POST /productos/` | Acepta `variantes: [{nombre, hex, stock, activa}]`; con `variantes` no va `stock`; `colores` se rechaza. |
 | `PUT /productos/{id}` | Acepta `variantes: [{id?, nombre, hex, activa, stock_inicial?}]` con todos los colores existentes. Sin `stock`. |
 | `PATCH /productos/{id}/stock` | `{colores: [{id, anterior, nuevo}]}` → `{stock, colores}`. |
-| `POST /pedidos/`, `POST /checkout/…` | Cada ítem acepta `variante_id`. |
+| `POST /checkout/…` | Cada ítem acepta `variante_id`. (`POST /pedidos/` se retiró en la etapa F.) |
 
 Panel (`/admin/api`, sesión + CSRF, permiso `productos`):
 

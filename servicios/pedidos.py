@@ -129,14 +129,21 @@ def _total_distinto(detalle: str, total: float) -> HTTPException:
         "codigo": "total_cambio", "mensaje": detalle, "total": total})
 
 
+async def existe_clave(clave: str) -> bool:
+    """True si ya hay un pedido creado con esa Idempotency-Key (un reintento de la misma compra)."""
+    return await db.pedidos.find_one({"clave_idempotencia": clave}, {"_id": 1}) is not None
+
+
 async def crear_pedido(datos: Pedido, clave: str | None = None, *, entrega: dict | None = None,
                        origen: str = "carrito", total_esperado: float | None = None,
                        subtotal_esperado: float | None = None, validar_colores: bool = False,
                        extra: dict | None = None) -> dict:
     """Crea el pedido y reserva su stock en una sola transacción.
 
-    Sin los argumentos opcionales se comporta como siempre (POST /pedidos/).
-    El checkout pasa además:
+    Sin los argumentos opcionales crea un pedido con el formato del carrito
+    anterior (sin entrega): así eran los pedidos de la antigua POST /pedidos/,
+    retirada en la etapa F, y así los siguen creando las pruebas para revisar
+    cómo se muestran los pedidos viejos. El checkout pasa además:
       entrega          subdocumento armado por servicios.envios (incluye el costo)
       total_esperado   total que vio la persona; si no coincide → 409, sin reservar
       subtotal_esperado  ídem con el subtotal de productos (sirve también cuando

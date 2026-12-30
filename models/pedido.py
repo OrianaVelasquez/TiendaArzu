@@ -34,7 +34,10 @@ class ItemPedido(BaseModel):
 
 
 class Pedido(BaseModel):
-    """Lo que recibe POST /pedidos/.
+    """Datos básicos de un pedido (base de PedidoCheckout).
+
+    Era el cuerpo de la antigua POST /pedidos/, retirada en la etapa F; el
+    servicio de pedidos y las pruebas lo siguen usando para pedidos sin entrega.
 
     Contrato existente: nombre, telefono, items (sin cambios).
     Campos nuevos, todos opcionales para no romper el carrito actual:
@@ -78,7 +81,7 @@ class Pedido(BaseModel):
 
 # ---------------------------------------------------------------------------
 # Checkout (etapa 2): compra como invitado, con datos y entrega obligatorios.
-# El modelo Pedido de arriba no cambia: sigue siendo el de POST /pedidos/.
+# Extiende el modelo Pedido de arriba con correo y entrega obligatorios.
 # ---------------------------------------------------------------------------
 
 # Las 24 jurisdicciones de Argentina

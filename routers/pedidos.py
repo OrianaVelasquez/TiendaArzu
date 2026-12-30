@@ -1,32 +1,26 @@
-from typing import Annotated
-
 from bson import ObjectId
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from database import db
-from models.pedido import CambioEstado, Pedido
+from models.pedido import CambioEstado
 from security import usuario_con_permiso
 from servicios import pedidos as servicio
 
 router = APIRouter(prefix="/pedidos", tags=["pedidos"])
 
 
-# Contrato existente: recibe {nombre, telefono, items} y devuelve {id, total}.
-# Ahora además valida y reserva stock, y devuelve numero, estado y reserva_vence.
-# Header opcional Idempotency-Key: si se repite, devuelve el mismo pedido.
-@router.post("/", status_code=201)
-async def crear_pedido(
-    pedido: Pedido,
-    idempotency_key: Annotated[str | None, Header(max_length=100)] = None,
-):
-    documento = await servicio.crear_pedido(pedido, idempotency_key)
-    return {
-        "id": str(documento["_id"]),
-        "total": documento["total"],
-        "numero": documento.get("numero"),
-        "estado": documento.get("estado"),
-        "reserva_vence": documento.get("reserva_vence"),
-    }
+# Retirada (etapa F). Era la ruta de compra del carrito anterior al checkout:
+# ninguna página la usa desde que existe POST /checkout/pedidos, que además
+# pide correo y forma de entrega y tiene límite de pedidos por IP. Responde
+# 410 (Gone) sin leer el cuerpo ni crear nada, para que una integración vieja
+# reciba un error claro en lugar de un pedido incompleto.
+@router.post("/", status_code=410, include_in_schema=False)
+async def crear_pedido_retirado():
+    raise HTTPException(status_code=410, detail={
+        "codigo": "ruta_retirada",
+        "mensaje": "Esta forma de hacer pedidos ya no está disponible. Hacé tu compra desde el carrito de la tienda.",
+        "usar": "/checkout/pedidos",
+    })
 
 
 # Ver y cambiar pedidos exige una cuenta activa de la tienda con permiso "pedidos"

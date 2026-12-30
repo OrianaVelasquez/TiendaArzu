@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from database import db  # noqa: E402
+from herramientas.destino import confirmar_destino, mostrar_destino  # noqa: E402
 from servicios import medios  # noqa: E402
 
 EXTENSIONES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
@@ -84,6 +85,11 @@ def main() -> None:
         raise SystemExit(f"No existe la carpeta {carpeta}")
     if argumentos.aplicar and db.name == "mi_tienda" and not argumentos.base_real:
         raise SystemExit("La base configurada es la real (mi_tienda). Para importar ahí agregá --base-real.")
+    if argumentos.aplicar:
+        if not confirmar_destino(db.name, f"importar las fotos de {carpeta} a la biblioteca (ESCRIBE)"):
+            raise SystemExit(1)
+    else:
+        mostrar_destino(db.name, f"solo mostrar qué fotos de {carpeta} se importarían (no escribe nada)")
 
     resultado = asyncio.run(importar(carpeta, argumentos.aplicar))
     print(f"Base: {db.name} | carpeta: {carpeta} | {'IMPORTANDO' if argumentos.aplicar else 'solo muestra, no cambia nada'}")

@@ -1,5 +1,5 @@
 // Página del carrito: lista editable y resumen. La compra se termina en /checkout
-// (static/js/checkout.js); POST /pedidos/ sigue disponible para clientes anteriores.
+// (static/js/checkout.js), que confirma con POST /checkout/pedidos.
 
 import { listarProductos } from "./api.js";
 import { leerCarrito, guardarCarrito, cambiarCantidad, quitarDelCarrito, subtotal, cantidadTotal, alCambiarCarrito } from "./carrito-estado.js";

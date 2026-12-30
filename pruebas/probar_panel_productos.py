@@ -24,6 +24,8 @@ BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 CARPETA = Path(tempfile.mkdtemp(prefix="arzu_productos_"))
 os.environ["MONGODB_DB"] = BASE
 os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
+# Límite de pedidos por IP muy alto: las pruebas crean muchos pedidos desde la misma IP
+os.environ["PEDIDOS_POR_IP_15_MIN"] = os.environ["PEDIDOS_POR_IP_DIA"] = "100000"
 os.environ["MEDIA_LOCAL_DIR"] = str(CARPETA)
 os.environ["ALMACENAMIENTO"] = "local"
 os.environ["ENTORNO"] = "desarrollo"

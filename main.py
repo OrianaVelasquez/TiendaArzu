@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 import config
 from panel import api as panel_api, paginas as panel_paginas
 from routers import productos, auth, pedidos, paginas, checkout, medios as rutas_medios
-from servicios import acceso, almacenamiento, colores, medios, productos as servicio_productos
+from servicios import acceso, almacenamiento, colores, limites, medios, productos as servicio_productos
 from servicios.pedidos import asegurar_indices, vencer_reservas
 
 log = logging.getLogger("arzu")
@@ -63,6 +63,10 @@ async def ciclo_de_vida(app: FastAPI):
         await colores.asegurar_indices()
     except Exception:
         log.exception("No se pudieron verificar los índices de la paleta de colores")
+    try:
+        await limites.asegurar_indices()
+    except Exception:
+        log.exception("No se pudieron verificar los índices del límite de pedidos")
     tareas = [asyncio.create_task(liberar_reservas_vencidas()), asyncio.create_task(limpiar_papelera())]
     yield
     for tarea in tareas:

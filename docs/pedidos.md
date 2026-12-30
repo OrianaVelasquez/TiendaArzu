@@ -86,29 +86,70 @@ El carrito genera una clave única por intento de compra y la envía en el encab
 `Idempotency-Key`. Si la misma clave llega dos veces (doble clic, conexión que se corta y el
 navegador reintenta), el servidor devuelve el pedido ya creado en vez de crear otro y no vuelve
 a descontar stock. Si el carrito cambia, se usa una clave nueva. El encabezado es opcional: sin
-él, el endpoint funciona igual que antes.
+él, cada envío crea un pedido nuevo. Un reintento con una clave que ya creó un pedido no cuenta
+para el límite de pedidos por IP (ver más abajo).
 
 ## Endpoints
 
 | Método y ruta | Acceso | Qué hace |
 |---|---|---|
-| `POST /pedidos/` | Público | Crea el pedido. Responde `{id, total, numero, estado, reserva_vence}`. |
+| `POST /pedidos/` | Retirada | Responde **410** sin crear nada. Se compra con `POST /checkout/pedidos`. |
 | `GET /pedidos/?estado=...` | Admin | Lista pedidos, más nuevos primero. |
 | `GET /pedidos/{id o número}` | Admin | Un pedido, por id de Mongo o por `ARZ-000001`. |
 | `PATCH /pedidos/{id o número}/estado` | Admin | Cambia el estado. Responde `{pedido, cambio}`. |
-| `POST /checkout/pedidos` | Público | Checkout de la etapa 2: datos obligatorios y entrega. Ver `docs/checkout.md`. |
+| `POST /checkout/pedidos` | Público, con límite por IP | Checkout de la etapa 2: datos obligatorios y entrega. Ver `docs/checkout.md`. |
 
-### Compatibilidad del `POST /pedidos/` actual
+### `POST /pedidos/` retirada (etapa F)
 
-El cuerpo que envía el carrito (`nombre`, `telefono`, `items`) sigue siendo válido y la
-respuesta sigue incluyendo `id` y `total`. Lo único que cambió es que ahora se valida el stock en
-el servidor: un pedido sin stock suficiente recibe 409 en lugar de crearse.
+Era la ruta de compra del carrito anterior (`nombre`, `telefono`, `items`, sin correo ni entrega).
+Desde la etapa 2 ninguna página la usa: el carrito lleva a `/checkout`, que confirma con
+`POST /checkout/pedidos`. Antes de publicar la tienda se retiró: ahora responde
+**410 Gone** con `detail = {codigo: "ruta_retirada", mensaje, usar: "/checkout/pedidos"}`, sin
+leer el cuerpo y sin crear pedidos ni tocar stock. Las consultas y el cambio de estado
+(`GET`/`PATCH` de arriba) siguen iguales.
 
-**Cuándo dejaría de usarse:** desde la etapa 2 la tienda ya no lo usa: el carrito lleva a
-`/checkout`, que confirma con `POST /checkout/pedidos`. Se mantiene para pestañas que quedaron
-abiertas con la versión anterior del carrito. Cuando los pagos de la etapa 4 estén funcionando,
-se marcará como obsoleto y se retirará cuando los registros del servidor muestren que ya nadie lo
-usa. Los pedidos que entren por acá llevan `origen: "carrito"` y no tienen `entrega`.
+Los pedidos viejos que hayan entrado por esa ruta (`origen: "carrito"`, sin `entrega`) se siguen
+viendo y gestionando en el panel como siempre.
+
+### Límite de pedidos por IP (etapa F)
+
+`POST /checkout/pedidos` cuenta los pedidos **nuevos** de cada dirección IP en dos ventanas:
+
+| Variable | Por defecto | Ventana |
+|---|---|---|
+| `PEDIDOS_POR_IP_15_MIN` | 10 | 15 minutos |
+| `PEDIDOS_POR_IP_DIA` | 30 | 1 día (de 0 a 24 h UTC) |
+
+Pasado cualquiera de los dos, responde **429** con el encabezado `Retry-After` (segundos) y
+`detail = {codigo: "demasiados_pedidos", mensaje}`; el checkout muestra ese mensaje. No cuentan
+los reintentos de una compra ya creada (misma `Idempotency-Key`): devuelven el mismo pedido.
+
+Cómo está hecho (`servicios/limites.py`):
+
+- Los contadores viven en MongoDB (colección `limites`), no en la memoria del proceso: valen
+  aunque haya varios procesos y sobreviven a reinicios y a que Render Free duerma el servicio.
+  Cada intento hace un único `$inc` atómico; un índice TTL sobre `vence` borra los contadores
+  vencidos.
+- No se guarda la IP: se guarda una huella HMAC-SHA256 con `SECRET_KEY` (si cambia la clave,
+  los contadores empiezan de cero).
+- La IP es la que entrega uvicorn con `--proxy-headers` y `FORWARDED_ALLOW_IPS` (ver
+  `docs/despliegue.md`). Si el proxy no está en la lista de confianza, todas las compras
+  aparecerían con la IP del proxy y compartirían el límite.
+
+Limitaciones conocidas:
+
+- Son ventanas fijas (de reloj, en UTC: el día cambia a las 21 h de Argentina): justo en el
+  cambio de ventana alguien podría hacer hasta el doble de pedidos en poco tiempo. Para frenar
+  abusos alcanza; no es un límite exacto.
+- Personas distintas detrás de la misma IP (una oficina, una red móvil con NAT) comparten el
+  límite. Por eso los valores por defecto son holgados para una tienda chica.
+- Quien cambie de IP (VPN, otra red) no queda frenado. El límite frena el abuso simple y los
+  scripts, no un ataque distribuido.
+- Cuenta los pedidos admitidos por el límite aunque después fallen (sin stock, precio cambiado);
+  no cuenta los datos inválidos (422) ni los rechazados por el propio límite (429). El reintento
+  de una persona real no llega a 10 en 15 minutos.
+- Si MongoDB no responde, la compra falla igual que fallaría sin el límite (el pedido también
+  necesita la base).
 
 ## Panel de pedidos (etapa B)
 

@@ -20,6 +20,8 @@ from pathlib import Path
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
 os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
+# Límite de pedidos por IP muy alto: las pruebas crean muchos pedidos desde la misma IP
+os.environ["PEDIDOS_POR_IP_15_MIN"] = os.environ["PEDIDOS_POR_IP_DIA"] = "100000"
 os.environ["MEDIA_LOCAL_DIR"] = tempfile.mkdtemp(prefix="arzu_variantes_")
 os.environ["ALMACENAMIENTO"] = "local"
 os.environ["ENTORNO"] = "desarrollo"
@@ -191,7 +193,9 @@ async def main():
             return r.json()["producto"]["id"]
 
         async def pedir(*items, nombre="Clienta Prueba"):
-            return await tienda.post("/pedidos/", json=compra(*items, nombre=nombre))
+            # Por el checkout de la tienda, con retiro en el local (POST /pedidos/ se retiró en la etapa F)
+            return await tienda.post("/checkout/pedidos",
+                                     json={**compra(*items, nombre=nombre), "entrega": {"metodo": "retiro"}})
 
         async def editar_colores(pid, variantes, cliente_=c, cabeceras=h, **extra):
             p = await doc(pid)

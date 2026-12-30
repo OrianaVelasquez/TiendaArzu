@@ -22,6 +22,8 @@ from urllib.parse import unquote
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
 os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
+# Límite de pedidos por IP muy alto: las pruebas crean muchos pedidos desde la misma IP
+os.environ["PEDIDOS_POR_IP_15_MIN"] = os.environ["PEDIDOS_POR_IP_DIA"] = "100000"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
@@ -31,7 +33,7 @@ from pydantic import ValidationError  # noqa: E402
 import config  # noqa: E402
 from database import db  # noqa: E402
 from main import app  # noqa: E402
-from models.pedido import CambioEstadoPanel, NotaInterna  # noqa: E402
+from models.pedido import CambioEstadoPanel, NotaInterna, Pedido  # noqa: E402
 import jwt  # noqa: E402
 
 from security import ALGORITHM, SECRET_KEY, crear_token, hashear  # noqa: E402
@@ -163,17 +165,21 @@ async def main():
     comprobar("búsqueda: un texto que no es número no busca nada", panel_pedidos.numero_buscado("Pulsera") is None)
 
     # ------------------------------------------------- pedidos de la tienda
-    # Se crean por los mismos caminos que usa la tienda real.
+    # Se crean por los mismos caminos que usa la tienda real. n3 es un pedido con
+    # el formato del carrito anterior (sin entrega), como los que entraban por la
+    # antigua POST /pedidos/ (retirada en la etapa F): se crea con el servicio.
     async with cliente(origen=None) as tienda:
         r1 = await tienda.post("/checkout/pedidos", json=compra((aros, 2, "#d4af37"), entrega=DOMICILIO,
                                                                     notas="Es para regalo"))
         r2 = await tienda.post("/checkout/pedidos", json=compra((pulsera, 1), nombre="<b>Ana</b> Prueba"))
-        r3 = await tienda.post("/pedidos/", json={"nombre": "Carrito Viejo", "telefono": "351 111 2222",
-                                                  "items": [{"producto_id": tobillera, "cantidad": 3}]})
+        viejo = await servicio.crear_pedido(Pedido(nombre="Carrito Viejo", telefono="351 111 2222",
+                                                   items=[{"producto_id": tobillera, "cantidad": 3}]))
         r4 = await tienda.post("/checkout/pedidos", json=compra((choker, 1)))
-    comprobar("la tienda sigue creando pedidos (checkout y carrito anterior)",
-              all(r.status_code == 201 for r in (r1, r2, r3, r4)), [r.status_code for r in (r1, r2, r3, r4)])
-    n1, n2, n3, n4 = (r.json()["numero"] for r in (r1, r2, r3, r4))
+    comprobar("la tienda sigue creando pedidos (checkout) y existe el pedido del carrito anterior",
+              all(r.status_code == 201 for r in (r1, r2, r4)) and viejo.get("origen") == "carrito"
+              and "entrega" not in viejo, [r.status_code for r in (r1, r2, r4)])
+    n1, n2, n4 = (r.json()["numero"] for r in (r1, r2, r4))
+    n3 = viejo["numero"]
     p1 = await pedido(n1)
     comprobar("los pedidos nuevos llevan tienda_id", p1.get("tienda_id") == config.TIENDA_ID)
     comprobar("crear el pedido reservó el stock como siempre", await stock_de(aros) == 8 and await stock_de(tobillera) == 3)

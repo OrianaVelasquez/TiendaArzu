@@ -22,6 +22,12 @@ INTERVALO_LIMPIEZA_SEGUNDOS = _entero("INTERVALO_LIMPIEZA_SEGUNDOS", 60)
 # Prefijo del número legible de pedido: ARZ-000001
 PREFIJO_PEDIDO = "ARZ"
 
+# Límite de pedidos nuevos por dirección IP (checkout). Los contadores viven en
+# MongoDB: valen para todos los procesos y sobreviven a los reinicios. Los
+# reintentos de la misma compra (misma Idempotency-Key) no cuentan.
+PEDIDOS_POR_IP_15_MIN = _entero("PEDIDOS_POR_IP_15_MIN", 10)
+PEDIDOS_POR_IP_DIA = _entero("PEDIDOS_POR_IP_DIA", 30)
+
 # ---------------------------------------------------------------- Panel
 # Identificador de la tienda. Todo documento nuevo del panel lo lleva, para
 # poder sumar más tiendas en el futuro sin migrar datos.

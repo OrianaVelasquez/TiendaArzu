@@ -2,7 +2,9 @@
 
 POST /checkout/resumen     resumen con precios reales (no reserva stock)
 POST /checkout/pedidos     crea el pedido: datos + entrega, reserva stock y,
-                           ya guardado, manda los correos automáticos
+                           ya guardado, manda los correos automáticos.
+                           Tiene un límite de pedidos nuevos por IP
+                           (servicios.limites): pasado el límite responde 429.
 
 Las respuestas no incluyen datos personales: la persona ya los conoce y
 nadie más puede consultar un pedido sin sesión de administración.
@@ -10,10 +12,10 @@ nadie más puede consultar un pedido sin sesión de administración.
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Header
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 
 from models.pedido import PedidoCheckout, ResumenCheckout
-from servicios import checkout, correo, envios
+from servicios import checkout, correo, envios, limites
 from servicios import pedidos as servicio
 
 router = APIRouter(prefix="/checkout", tags=["checkout"])
@@ -28,8 +30,22 @@ async def resumen(datos: ResumenCheckout):
 async def confirmar(
     pedido: PedidoCheckout,
     tareas: BackgroundTasks,
+    request: Request,
     idempotency_key: Annotated[str | None, Header(max_length=100)] = None,
 ):
+    # Límite de pedidos nuevos por IP. El reintento de una compra que ya se creó
+    # (misma Idempotency-Key) no cuenta: devuelve el mismo pedido de siempre.
+    if not (idempotency_key and await servicio.existe_clave(idempotency_key)):
+        try:
+            await limites.contar_pedido(request.client.host if request.client else None)
+        except limites.LimiteSuperado as error:
+            minutos = max(1, -(-error.espera // 60))
+            raise HTTPException(status_code=429, headers={"Retry-After": str(error.espera)}, detail={
+                "codigo": "demasiados_pedidos",
+                "mensaje": ("Recibimos muchos pedidos seguidos desde tu conexión. "
+                            f"Esperá {minutos} {'minuto' if minutos == 1 else 'minutos'} y volvé a intentar; "
+                            "si el problema sigue, escribinos desde Contacto."),
+            }) from None
     entrega = await envios.armar_entrega(pedido.entrega)
     documento = await servicio.crear_pedido(
         pedido, idempotency_key,

@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from bson import ObjectId, json_util  # noqa: E402
 
 from database import db  # noqa: E402
+from herramientas.destino import confirmar_destino, mostrar_destino  # noqa: E402
 from servicios.pedidos import VERSION_ESQUEMA, asegurar_indices, siguiente_numero  # noqa: E402
 
 MAPA_ESTADOS = {"pendiente": "pendiente_pago"}
@@ -96,7 +97,19 @@ async def migrar(aplicar: bool) -> dict:
     return resumen
 
 
+def principal(argumentos: list[str], *, entrada=None, salida=None) -> int:
+    """Muestra el destino; con --aplicar (escribe) exige confirmar si es la base real."""
+    aplicar = "--aplicar" in argumentos
+    accion = ("migrar los pedidos (respalda y ESCRIBE)" if aplicar
+              else "solo mostrar qué se migraría (no escribe nada)")
+    if aplicar:
+        if not confirmar_destino(db.name, accion, entrada=entrada, salida=salida):
+            return 1
+    else:
+        mostrar_destino(db.name, accion, salida=salida)   # solo lee: se muestra, sin pedir confirmación
+    (salida or print)(str(asyncio.run(migrar(aplicar))))
+    return 0
+
+
 if __name__ == "__main__":
-    aplicar = "--aplicar" in sys.argv
-    print("Base:", db.name, "| modo:", "APLICAR" if aplicar else "solo mostrar (agregá --aplicar para migrar)")
-    print(asyncio.run(migrar(aplicar)))
+    sys.exit(principal(sys.argv[1:]))

@@ -1,7 +1,6 @@
 // Comunicación con el backend FastAPI. Usa los endpoints existentes sin cambiarlos:
 //   GET  /productos/          lista (acepta ?categoria=)
 //   GET  /productos/{id}      un producto
-//   POST /pedidos/            crea un pedido {nombre, telefono, items[]} (contrato anterior)
 //   POST /checkout/resumen    resumen con precios reales, sin reservar
 //   POST /checkout/pedidos    confirma la compra (datos + entrega)
 
@@ -55,17 +54,6 @@ export function verProducto(id) {
   return pedir(`/productos/${encodeURIComponent(id)}`);
 }
 
-// `clave`: identificador único del intento de compra. Si el pedido se reenvía
-// (doble clic, conexión que se corta), el servidor devuelve el mismo pedido
-// en lugar de crear otro y descontar el stock dos veces.
-export function crearPedido(pedido, { clave } = {}) {
-  return pedir("/pedidos/", {
-    method: "POST",
-    body: JSON.stringify(pedido),
-    headers: clave ? { "Idempotency-Key": clave } : {},
-  });
-}
-
 // --- Checkout ----------------------------------------------------------------
 // El navegador sólo manda productos, cantidades y colores: precios, subtotales
 // y total los calcula el servidor con los datos de la base.
@@ -73,6 +61,9 @@ export function resumenCheckout(items, metodo = null) {
   return pedir("/checkout/resumen", { method: "POST", body: JSON.stringify({ items, metodo }) });
 }
 
+// `clave`: identificador único del intento de compra. Si el pedido se reenvía
+// (doble clic, conexión que se corta), el servidor devuelve el mismo pedido
+// en lugar de crear otro y descontar el stock dos veces.
 export function confirmarCheckout(pedido, { clave } = {}) {
   return pedir("/checkout/pedidos", {
     method: "POST",

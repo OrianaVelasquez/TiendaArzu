@@ -28,6 +28,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
 os.environ["MONGODB_DB"] = BASE
 os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
+# Límite de pedidos por IP muy alto: las pruebas crean muchos pedidos desde la misma IP
+os.environ["PEDIDOS_POR_IP_15_MIN"] = os.environ["PEDIDOS_POR_IP_DIA"] = "100000"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
