@@ -72,6 +72,7 @@ httpx==0.29.0
     # via
     #   fastapi
     #   fastapi-cloud-cli
+    #   tiendaarzu
 httpx2==2.18.1
     # via fastapi
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'

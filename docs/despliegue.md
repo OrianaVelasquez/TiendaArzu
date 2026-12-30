@@ -1,0 +1,247 @@
+# Despliegue en Render (plan gratuito)
+
+Cómo publicar la tienda en Render Free. La configuración está en `render.yaml` (un *Blueprint* de
+Render). **Todavía no se desplegó.** Este documento describe el primer despliegue, contra una base
+de staging, y el paso posterior a la base real.
+
+## Qué hay en el repositorio
+
+| Archivo | Para qué |
+|---|---|
+| `render.yaml` | El servicio web: plan, comandos y variables de entorno (sin valores secretos). |
+| `.python-version` | La versión de Python que usa Render. |
+| `requirements.txt` | Las dependencias. Se genera desde `uv.lock` (ver «Dependencias»). |
+| `.env.example` | Todas las variables, con su explicación y sin valores. |
+
+- **Build:** `pip install -r requirements.txt`
+- **Start:** `uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers`, con la variable
+  `FORWARDED_ALLOW_IPS` (ver «Proxy de Render»).
+- **Despliegue automático apagado** (`autoDeployTrigger: "off"`): un push no publica nada; cada
+  despliegue se lanza a mano desde Render («Manual Deploy»).
+
+## Antes de crear el servicio
+
+1. **El código tiene que estar en GitHub.** Render despliega desde una rama del repositorio
+   remoto. Publicar las ramas (o integrarlas en `main`) es una decisión aparte.
+2. **Base de staging en Atlas.** El primer despliegue usa la base `arzu_staging`, separada de la
+   real (`render.yaml` la fija en `MONGODB_DB`). Conviene un usuario de Atlas propio para Render,
+   con permiso de lectura y escritura **solo** sobre esa base.
+3. **Acceso de red en Atlas.** Render Free no tiene una IP de salida propia. En *Network Access*
+   hay que permitir los rangos de salida de la región del servicio (Render los informa en el panel
+   del servicio, como direcciones IP de salida) o, si no, `0.0.0.0/0`. En ese último caso la
+   protección queda en la contraseña del usuario de Atlas: larga, única y con permisos mínimos.
+4. **Una `SECRET_KEY` nueva**, distinta de la de desarrollo. Se genera en la computadora propia y
+   se pega directamente en Render, sin guardarla en ningún archivo:
+   `.venv/Scripts/python.exe -c "import secrets; print(secrets.token_hex(32))"`
+5. **Una cuenta del panel en la base de staging.** Render Free no ofrece consola, así que se crea
+   desde la computadora propia, apuntando a la base de staging solo durante ese comando (las
+   variables de la terminal tienen prioridad sobre `.env`):
+
+   ```bash
+   # Git Bash
+   MONGODB_DB=arzu_staging .venv/Scripts/python.exe herramientas/admin.py crear
+   ```
+
+   ```powershell
+   # PowerShell (la variable vale solo para esa ventana; cerrarla al terminar)
+   $env:MONGODB_DB = "arzu_staging"; .venv/Scripts/python.exe herramientas/admin.py crear
+   ```
+
+   Requiere que `MONGODB_URL` del `.env` local apunte al mismo clúster de Atlas. La contraseña se
+   escribe por teclado y no se guarda en ningún lado.
+
+## Crear el servicio en Render
+
+1. En Render: **New → Blueprint**, elegir el repositorio y la rama a desplegar.
+2. Render lee `render.yaml` y pide las variables marcadas `sync: false`. Completar las
+   obligatorias (abajo); las de Gmail y R2 se pueden dejar vacías.
+3. Crear el Blueprint y lanzar el despliegue a mano.
+4. Hacer las comprobaciones de «Después del primer despliegue».
+
+Las variables `sync: false` Render las pide **solo al crear el Blueprint**; en cada actualización
+posterior las ignora y conserva lo que se cargó en el panel. Para agregarlas o cambiarlas después:
+panel del servicio → *Environment*.
+
+Las variables con valor en `render.yaml` (`MONGODB_DB`, `FORWARDED_ALLOW_IPS`) las fija el archivo:
+se cambian con un commit revisado, no desde el panel.
+
+## Variables de entorno
+
+**Obligatorias para iniciar** (sin ellas el servidor no arranca):
+
+| Variable | Qué es |
+|---|---|
+| `MONGODB_URL` | Conexión a Atlas, con el usuario de Render. Secreta. |
+| `SECRET_KEY` | Firma de las sesiones del panel. Secreta. |
+
+**Recomendada para evitar configuraciones accidentales:**
+
+| Variable | Qué es |
+|---|---|
+| `MONGODB_DB` | Fijada en `render.yaml`: `arzu_staging`. Sin ella el servidor arranca igual, pero usa `mi_tienda`, la base real. |
+
+**Necesaria para confiar en el proxy configurado:**
+
+| Variable | Qué es |
+|---|---|
+| `FORWARDED_ALLOW_IPS` | Fijada en `render.yaml`. Sin ella el servidor arranca igual, pero uvicorn solo confía en `127.0.0.1` y `::1`: no toma la IP de quien visita y todas las visitas quedan con la IP del proxy. Ver «Proxy de Render». |
+
+**Recomendadas:**
+
+| Variable | Qué es |
+|---|---|
+| `SITIO_URL` | Dirección pública, por ejemplo `https://tiendaarzu.onrender.com`. Sin ella, el correo a la tienda muestra la ruta del pedido sin el dominio. |
+| `COSTO_ENVIO_MOTO` | Tarifa fija de la moto en pesos enteros. Vacía: la moto queda «a cotizar». |
+
+**Gmail** (vacías: los pedidos se guardan y el correo queda «sin configurar»): `CORREO_MODO`,
+`CORREO_REMITENTE`, `CORREO_NOMBRE`, `CORREO_TIENDA`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`,
+`GMAIL_REFRESH_TOKEN`. Ver `docs/correo.md`.
+
+**R2** (vacías: no se pueden subir fotos desde el panel): `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_BUCKET_PRIVADO`, `MEDIA_BASE_URL`. Ver `docs/imagenes.md`.
+
+**Opcionales** (tienen valores por defecto; ver `.env.example`): `RESERVA_MINUTOS`,
+`RESERVA_AVISO_HORAS`, `STOCK_BAJO`, `TIENDA_ID`, `SESION_HORAS`, `SESION_INACTIVIDAD_MINUTOS`,
+`LOGIN_INTENTOS_USUARIO`, `LOGIN_INTENTOS_IP`, `LOGIN_VENTANA_MINUTOS`,
+`INTERVALO_LIMPIEZA_SEGUNDOS`, `IMAGEN_MAX_MB`, `IMAGEN_LOTE`, `IMAGEN_MAX_MEGAPIXELES`,
+`SUBIDAS_POR_HORA`, `PAPELERA_DIAS`.
+
+**No definir en Render:**
+
+- `ENTORNO`: la tienda detecta la producción sola (Render define `RENDER`).
+- `ALMACENAMIENTO`: en producción vale `r2`; el disco local nunca se usa.
+- `COOKIE_SEGURA`: por defecto la cookie del panel viaja solo por HTTPS.
+- `CORREO_LOCAL_DIR`, `MEDIA_LOCAL_DIR`: son solo para desarrollo.
+
+## Proxy de Render y la IP de quien visita
+
+Render recibe las visitas en su propio proxy y se las pasa a la aplicación. La aplicación ve la IP
+del proxy, no la de quien visita; la real llega en la cabecera `X-Forwarded-For`. El panel usa esa
+IP en el límite de ingresos fallidos por IP (`LOGIN_INTENTOS_IP`), en el límite de subidas de fotos
+y en la auditoría.
+
+**Por qué no `--forwarded-allow-ips="*"`.** Con `*`, uvicorn toma la **primera** dirección de
+`X-Forwarded-For`. Los proxies **agregan** su entrada al final y no borran lo que mandó el
+visitante, así que la primera dirección la puede escribir cualquiera: alcanzaría con mandar una
+cabecera inventada para esquivar el límite por IP o para dejar una IP falsa en la auditoría.
+
+**Lo que se configuró.** `FORWARDED_ALLOW_IPS` lista las redes configuradas como confiables:
+solo direcciones locales y privadas (`127.0.0.1`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`, `fc00::/7`). Render no documenta oficialmente desde qué direcciones se conecta
+su proxy: que esta lista sea compatible con su infraestructura se verifica en el primer despliegue
+(ver más abajo). Con esa lista, uvicorn (0.56):
+
+1. Solo lee las cabeceras si la conexión viene de una de esas redes. Una conexión desde cualquier
+   otra dirección no puede inyectar nada: se registra la dirección de la conexión.
+2. Recorre `X-Forwarded-For` **de derecha a izquierda** y se queda con la primera dirección que no
+   es de esa lista, que es la que agregó el proxy. Lo que el visitante escriba a la izquierda se
+   ignora.
+
+Comprobado con el middleware real de uvicorn: una visita con la cabecera falsificada
+`1.2.3.4, 203.0.113.7` queda registrada como `203.0.113.7`; con `*` habría quedado `1.2.3.4`.
+
+**Lo que no se puede asegurar sin desplegar.** Render no documenta oficialmente cómo arma
+`X-Forwarded-For` ni desde qué direcciones se conecta su proxy. Por eso hay que verificarlo en el
+primer despliegue:
+
+1. Ingresar al panel con una contraseña incorrecta, una vez.
+2. En el panel, abrir la actividad y ver la IP del «Intento de ingreso fallido».
+3. Compararla con la IP pública propia (la que muestra cualquier sitio de «cuál es mi IP»).
+
+- **Coincide:** la lista es compatible; no hay que cambiar nada.
+- **Aparece una dirección que no es la propia y que está fuera de las redes de la lista** (por
+  ejemplo, una interna de otro rango como `100.64.…`, o una pública de Render o de Cloudflare):
+  hay dos causas posibles, y en las dos el resultado no es inseguro (nadie puede falsificar su IP),
+  pero el límite por IP queda compartido por todas las visitas.
+  - **El proxy se conecta desde una dirección fuera de `FORWARDED_ALLOW_IPS`.** uvicorn no confía
+    en esa conexión, ignora las cabeceras y registra la dirección del proxy. Para saberlo, repetir
+    el intento varias veces: si la dirección registrada es siempre la misma o de un mismo rango,
+    es la del proxy. Consultar a Render qué rangos usa su proxy y, solo si lo confirma, agregarlos
+    a la lista (un commit revisado de `render.yaml`).
+  - **Hay otro proxy público en el medio** (por ejemplo, el de Cloudflare delante del de Render).
+    uvicorn confía en la conexión, pero la primera dirección no confiable desde la derecha es la de
+    ese proxy. Consultar al soporte de Render antes de cambiar nada.
+
+Una dirección local o privada de la lista (`127.…`, `10.…`, `172.16.…` a `172.31.…`, `192.168.…`)
+no puede aparecer como IP de la visita mientras Render agregue la dirección pública de quien
+visita: uvicorn nunca devuelve una dirección confiable si hay una que no lo es a su derecha.
+
+En ningún caso se debe pasar a `*`. Mientras la IP no sea la real, el límite **por usuario**
+(`LOGIN_INTENTOS_USUARIO`, 5 fallos en 15 minutos) sigue protegiendo cada cuenta. El riesgo que
+queda es que alguien con muchos intentos fallidos agote el límite por IP compartido y bloquee el
+ingreso al panel durante la ventana de 15 minutos.
+
+## Limitaciones del plan gratuito
+
+- **Disco efímero.** Todo lo que se escriba en el disco se pierde en cada despliegue o reinicio.
+  Por eso en producción las fotos nunca se guardan en disco (solo en R2) y el correo nunca es
+  «simulado». `static/` viaja con el código y no se pierde.
+- **Servicio dormido.** Después de 15 minutos sin visitas, Render apaga el servicio; la primera
+  visita siguiente espera a que arranque. Mientras duerme:
+  - el vencimiento de reservas se pausa y se pone al día al despertar (una reserva puede vencer
+    un poco más tarde, pero se procesa una sola vez);
+  - si un correo quedó a medio enviar, queda «enviando» y se puede reintentar desde el panel a
+    los 10 minutos. No hay reintento automático.
+- **Sin consola ni comandos previos al despliegue.** Las herramientas de `herramientas/` se corren
+  desde la computadora propia, apuntando a la base que corresponda.
+- **Memoria limitada.** Procesar fotos grandes consume mucha memoria. Al conectar R2 hay que probar
+  subidas de fotos grandes y, si el servicio se reinicia, bajar `IMAGEN_MAX_MEGAPIXELES`.
+- **Registros.** Render guarda los registros por un tiempo limitado. Los pedidos y la auditoría
+  están en MongoDB y no se pierden.
+
+## Gmail
+
+Sin credenciales, los pedidos se guardan normalmente, el correo queda «sin configurar» y el panel
+lo marca para responder a mano. Para conectarlo: `docs/correo.md` (permiso `gmail.send`, app de
+Google publicada «En producción», `CORREO_REMITENTE` igual a la cuenta que autorizó el token).
+Después de cargar las variables, Render reinicia el servicio y el nuevo modo se aplica.
+
+## Fotos y R2
+
+Sin R2, el panel muestra que el almacenamiento no está disponible y no deja subir fotos. La tienda
+sigue mostrando las fotos de `static/fotos/` que están en el repositorio. Para conectar R2 (instalar
+`boto3`, crear los buckets, el token y el dominio público): `docs/imagenes.md`. Recién con R2
+conectado se puede hacer la etapa F (importar `static/fotos/` a la biblioteca).
+
+Las fotos de `static/fotos/` que el `.gitignore` marca como «no usadas» no se suben: en Render no
+existen. Antes de pasar a la base real hay que confirmar que ningún producto de esa base apunta a
+una de ellas.
+
+## Después del primer despliegue (staging)
+
+1. El build usa la versión de `.python-version` y termina sin errores.
+2. La tienda carga en el teléfono y en la computadora.
+3. Una compra de prueba crea el pedido; sin Gmail, el correo queda «sin configurar».
+4. Ingreso al panel con la cuenta de staging; verificación de la IP (ver «Proxy de Render»).
+5. El panel no deja subir fotos y explica por qué.
+6. Las direcciones `http://` redirigen o responden por `https://` y la cookie del panel funciona.
+
+## Paso a la base real
+
+Solo cuando staging funcione, y como un cambio deliberado:
+
+1. Confirmar que los productos de `mi_tienda` solo usan fotos que están en el repositorio.
+2. Confirmar que existe la cuenta de la dueña en `mi_tienda` (o crearla con
+   `herramientas/admin.py`, apuntando a esa base).
+3. Cambiar `MONGODB_DB` a `mi_tienda` en `render.yaml`, en un commit revisado, y dar permiso al
+   usuario de Atlas de Render sobre esa base.
+4. Al arrancar, el servidor crea en `mi_tienda` los índices que falten. No modifica ni borra
+   documentos (ver `docs/pedidos.md` y `docs/productos.md`).
+5. Revisar `RESERVA_MINUTOS` (48 horas por defecto: decisión pendiente antes de publicar).
+
+## Dependencias
+
+`pyproject.toml` declara las dependencias directas y `uv.lock` fija todas las versiones.
+`requirements.txt`, el que usa Render, se genera desde el lock, sin cambiar versiones:
+
+```bash
+uv lock --offline
+uv export --format requirements-txt --no-hashes --no-dev --no-emit-project --frozen --offline --output-file requirements.txt
+```
+
+Después de cambiar una dependencia, regenerar los dos y commitearlos juntos.
+
+## Desarrollo local
+
+Nada de esto cambia el trabajo en la computadora propia: sin la variable `RENDER`, la tienda está
+en modo desarrollo, el correo es «simulado» y las fotos se guardan en `media_local/`.
