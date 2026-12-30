@@ -205,6 +205,10 @@ sigue mostrando las fotos de `static/fotos/` que están en el repositorio. Para 
 `boto3`, crear los buckets, el token y el dominio público): `docs/imagenes.md`. Recién con R2
 conectado se puede hacer la etapa de importación de fotos (`static/fotos/` a la biblioteca).
 
+Lo mismo vale para el contenido editable (`docs/contenido.md`): sin R2 se pueden editar todos los
+textos, pero en las fotos solo se elige entre las que ya estén en la biblioteca; mientras tanto se
+muestran las originales de `static/fotos/`.
+
 Las fotos de `static/fotos/` que el `.gitignore` marca como «no usadas» no se suben: en Render no
 existen. Antes de pasar a la base real hay que confirmar que ningún producto de esa base apunta a
 una de ellas.

@@ -30,6 +30,21 @@ const NOMBRES_CATEGORIA = {
   tobillera: "Tobilleras",
   gargantilla: "Gargantillas",
 };
+const BAJADAS_CATEGORIA = {};
+
+// Los nombres y bajadas que se editan en el panel (Categorías) llegan en la página
+// (templates/base.html, #datos-categorias). Sin ellos quedan los de arriba.
+try {
+  const editadas = JSON.parse(document.getElementById("datos-categorias")?.textContent || "{}");
+  for (const [clave, datos] of Object.entries(editadas)) {
+    if (datos?.nombre) NOMBRES_CATEGORIA[clave] = String(datos.nombre);
+    if (datos?.bajada) BAJADAS_CATEGORIA[clave] = String(datos.bajada);
+  }
+} catch { /* sin datos: nombres de siempre */ }
+
+export function bajadaCategoria(texto) {
+  return BAJADAS_CATEGORIA[claveCategoria(texto)] || "";
+}
 
 export function nombreCategoria(texto) {
   const clave = claveCategoria(texto);

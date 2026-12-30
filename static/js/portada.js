@@ -153,7 +153,7 @@ if (portada && punteroFino() && !quieto) {
 
 /* =========================================================================
    3. Elegidos por Arzú
-   Qué productos: templates/contenido/elegidos.html (lista de _id, en orden).
+   Qué productos: panel → Portada (lista de _id, en orden, en data-ids).
    Si la lista está vacía se eligen productos reales con foto, primero los
    que tienen stock. Nunca se inventan datos: todo sale de GET /productos/.
    Composición según cuántas piezas haya (el CSS la arma con data-cantidad):

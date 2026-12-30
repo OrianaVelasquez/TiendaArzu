@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% import "_contenido.html" as k %}
+{% block titulo %}Portada{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/portada.js"></script>{% endblock %}
+{% block contenido %}
+{% set d = c.datos %}
+{% set por_id = {} %}{% for p in productos_elegibles %}{% set _ = por_id.update({p.id: p}) %}{% endfor %}
+<header class="titular">
+  <h1 class="titular__titulo">Portada</h1>
+  <p class="titular__bajada">El comienzo del inicio de la tienda y los productos elegidos. Los cambios se guardan en un borrador: los mirás con la vista previa y recién se ven en la tienda cuando los publicás.
+    {% if c.publicado_en %}<span class="titular__nota">Publicada el {{ c.publicado_en | fecha }}{% if c.publicado_por %} por {{ c.publicado_por }}{% endif %}.</span>{% endif %}</p>
+</header>
+{{ k.datos(c, "/admin/api/contenido/portada") }}
+
+<section class="borrador {% if c.hay_borrador %}borrador--pendiente{% endif %}" aria-labelledby="titulo-borrador">
+  <div class="borrador__texto">
+    <h2 class="borrador__titulo" id="titulo-borrador">{{ "Hay cambios sin publicar" if c.hay_borrador else "La tienda muestra la última versión publicada" }}</h2>
+    <p>{% if c.hay_borrador %}El borrador se guardó{% if c.actualizado %} el {{ c.actualizado | fecha }}{% if c.actualizado_por %} ({{ c.actualizado_por }}){% endif %}{% endif %}. Miralo con la vista previa y publicalo cuando esté listo.{% else %}Guardá un borrador para ver los cambios antes de publicarlos.{% endif %}</p>
+  </div>
+  <div class="borrador__botones">
+    <a class="boton boton--borde" href="/admin/portada/vista-previa" target="_blank" rel="noopener">Ver vista previa <span class="sr">(se abre en otra pestaña)</span></a>
+    {% if c.hay_borrador %}
+    <button class="boton boton--borde" type="button" data-descartar>Descartar el borrador</button>
+    <button class="boton boton--accion" type="button" data-publicar>Publicar en la tienda</button>
+    {% endif %}
+  </div>
+  <p class="formulario__error" data-error-borrador role="alert"></p>
+</section>
+
+<form class="ficha ficha--contenido" data-contenido data-listo="Borrador guardado. Miralo con la vista previa y publicalo cuando esté listo." novalidate>
+  <section class="tarjeta" aria-labelledby="titulo-textos">
+    <h2 class="tarjeta__titulo" id="titulo-textos">Bienvenida</h2>
+    <div class="formulario">
+      <div class="campo">
+        <label class="campo__etiqueta" for="bajada">Texto de bienvenida</label>
+        <textarea class="campo__control campo__control--texto" id="bajada" rows="4" maxlength="400" required data-campo="bajada">{{ d.bajada }}</textarea>
+        <p class="campo__ayuda">Va debajo del nombre de la tienda. El lema de abajo se edita en Marca.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-fotos">
+    <h2 class="tarjeta__titulo" id="titulo-fotos">Fotos</h2>
+    <p class="tarjeta__bajada">Las tres fotos que acompañan la bienvenida, de la más grande a la más chica.</p>
+    <div class="fotos-portada">
+      {% for f in d.fotos %}
+      {{ k.foto(c, "portada:" ~ loop.index0, f, ["Foto grande", "Foto mediana", "Foto chica"][loop.index0], campo="fotos." ~ loop.index0, puede_imagenes=puede_imagenes) }}
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-elegidos">
+    <h2 class="tarjeta__titulo" id="titulo-elegidos">Elegidos</h2>
+    <div class="formulario">
+      <div class="dos-campos">
+        <div class="campo">
+          <label class="campo__etiqueta" for="elegidos-titulo">Título</label>
+          <input class="campo__control" id="elegidos-titulo" type="text" maxlength="60" required autocomplete="off" value="{{ d.elegidos_titulo }}" data-campo="elegidos_titulo">
+        </div>
+        <div class="campo">
+          <label class="campo__etiqueta" for="elegidos-bajada">Bajada <span class="campo__opcional">(opcional)</span></label>
+          <input class="campo__control" id="elegidos-bajada" type="text" maxlength="200" autocomplete="off" value="{{ d.elegidos_bajada }}" data-campo="elegidos_bajada">
+        </div>
+      </div>
+      <p class="campo__ayuda">Hasta {{ max_destacados }} productos, en este orden: el primero es el protagonista. En la tienda solo se ven los publicados y con foto; la sección aparece con dos o más. Sin elegir ninguno, la tienda elige sola productos con foto y stock.</p>
+      <ol class="elegidos-lista" role="list" data-lista-ids="destacados" aria-label="Productos elegidos">
+        {% for id in d.destacados %}
+        {% set p = por_id.get(id) %}
+        <li class="elegidos-lista__item" data-id="{{ id }}" data-nombre="{{ p.nombre if p else 'Un producto que ya no existe' }}">
+          <span class="elegidos-lista__nombre">{{ p.nombre if p else "Un producto que ya no existe o está archivado" }}</span>
+          {% if p and not p.publicado %}<span class="elegidos-lista__nota">es un borrador: no se ve hasta publicarlo</span>
+          {% elif p and not p.con_foto %}<span class="elegidos-lista__nota">no tiene foto: no se ve</span>{% elif not p %}<span class="elegidos-lista__nota">quitalo para poder guardar</span>{% endif %}
+          <span class="elegidos-lista__botones">
+            <button class="boton boton--borde boton--chico" type="button" data-subir aria-label="Subir {{ p.nombre if p else 'este producto' }}">Subir</button>
+            <button class="boton boton--borde boton--chico" type="button" data-bajar aria-label="Bajar {{ p.nombre if p else 'este producto' }}">Bajar</button>
+            <button class="boton boton--borde boton--chico" type="button" data-quitar aria-label="Quitar {{ p.nombre if p else 'este producto' }}">Quitar</button>
+          </span>
+        </li>
+        {% endfor %}
+      </ol>
+      <p class="vacio" data-elegidos-vacio {% if d.destacados %}hidden{% endif %}>Ninguno elegido: la tienda elige sola.</p>
+      <div class="elegidos-agregar">
+        <label class="campo__etiqueta" for="agregar-producto">Agregar un producto</label>
+        <select class="campo__control" id="agregar-producto" data-agregar-producto>
+          <option value="">Elegí un producto</option>
+          {% for p in productos_elegibles %}
+          <option value="{{ p.id }}" data-publicado="{{ p.publicado | tojson }}" data-con-foto="{{ p.con_foto | tojson }}">{{ p.nombre }}{% if not p.publicado %} (borrador){% elif not p.con_foto %} (sin foto){% endif %}</option>
+          {% endfor %}
+        </select>
+        <button class="boton boton--borde" type="button" data-agregar-elegido data-maximo="{{ max_destacados }}">Agregar</button>
+      </div>
+    </div>
+  </section>
+  {{ k.guardar("Guardar borrador", "La tienda no cambia hasta que publiques el borrador.") }}
+</form>
+
+<dialog class="dialogo" data-confirmar aria-labelledby="confirmar-titulo">
+  <form class="dialogo__cuerpo" method="dialog" novalidate>
+    <h2 class="dialogo__titulo" id="confirmar-titulo" data-confirmar-titulo></h2>
+    <p class="dialogo__texto" data-confirmar-texto></p>
+    <p class="formulario__error" data-confirmar-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-confirmar-volver>Volver</button>
+      <button class="boton boton--accion" type="submit" data-confirmar-si></button>
+    </div>
+  </form>
+</dialog>
+{{ k.selector(disponible, puede_imagenes) }}
+{% endblock %}

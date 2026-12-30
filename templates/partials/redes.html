@@ -1,8 +1,8 @@
 {#
   Íconos de redes sociales: un solo componente para el pie y para Contacto.
   Uso:  {% import "partials/redes.html" as redes %}
-        {{ redes.iconos(marca.redes) }}
-  Los enlaces se configuran en templates/contenido/marca.html (`redes`).
+        {{ redes.iconos(sitio.redes) }}
+  Los enlaces se cargan en el panel, sección Marca (`sitio.redes`).
   Si una red no tiene URL, el ícono se muestra atenuado como "enlace pendiente"
   y no es un enlace (no lleva a ningún lado ni simula funcionar).
 #}

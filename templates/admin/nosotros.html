@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "_contenido.html" as k %}
+{% block titulo %}Nosotros{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/contenido.js"></script>{% endblock %}
+{% block contenido %}
+{% set d = c.datos %}
+<header class="titular titular--con-accion">
+  <div>
+    <h1 class="titular__titulo">Nosotros</h1>
+    <p class="titular__bajada">La historia de la tienda, tal como se lee en la página Nosotros. {{ k.ultima(c) }}</p>
+  </div>
+  <a class="boton boton--borde" href="/nosotros" target="_blank" rel="noopener">Ver la página <span class="sr">(se abre en otra pestaña)</span></a>
+</header>
+{{ k.datos(c, "/admin/api/contenido/nosotros") }}
+
+<form class="ficha ficha--contenido" data-contenido data-listo="Nosotros quedó guardado. La tienda ya muestra los cambios." novalidate>
+  <section class="tarjeta" aria-labelledby="titulo-textos">
+    <h2 class="tarjeta__titulo" id="titulo-textos">Textos</h2>
+    <div class="formulario">
+      <div class="dos-campos">
+        <div class="campo">
+          <label class="campo__etiqueta" for="titulo">Título</label>
+          <input class="campo__control" id="titulo" type="text" maxlength="60" required autocomplete="off" value="{{ d.titulo }}" data-campo="titulo">
+        </div>
+        <div class="campo">
+          <label class="campo__etiqueta" for="firma">Frase manuscrita <span class="campo__opcional">(opcional)</span></label>
+          <input class="campo__control" id="firma" type="text" maxlength="60" autocomplete="off" value="{{ d.firma }}" data-campo="firma">
+        </div>
+      </div>
+      <div class="parrafos" data-lista-textos="parrafos" data-maximo="{{ max_parrafos }}">
+        {% for p in d.parrafos %}
+        <div class="campo parrafos__item" data-texto-item>
+          <label class="campo__etiqueta" for="parrafo-{{ loop.index }}">Párrafo <span data-numero-texto>{{ loop.index }}</span></label>
+          <textarea class="campo__control campo__control--texto" id="parrafo-{{ loop.index }}" rows="4" maxlength="800" data-texto>{{ p }}</textarea>
+          <button class="boton boton--borde boton--chico parrafos__quitar" type="button" data-quitar-texto>Quitar este párrafo</button>
+        </div>
+        {% endfor %}
+      </div>
+      <template id="plantilla-parrafos">
+        <div class="campo parrafos__item" data-texto-item>
+          <label class="campo__etiqueta">Párrafo <span data-numero-texto></span>
+            <textarea class="campo__control campo__control--texto" rows="4" maxlength="800" data-texto></textarea></label>
+          <button class="boton boton--borde boton--chico parrafos__quitar" type="button" data-quitar-texto>Quitar este párrafo</button>
+        </div>
+      </template>
+      <button class="boton boton--borde boton--chico" type="button" data-agregar-texto="parrafos">Agregar un párrafo</button>
+      <div class="campo">
+        <label class="campo__etiqueta" for="cierre">Cierre <span class="campo__opcional">(opcional)</span></label>
+        <textarea class="campo__control campo__control--texto" id="cierre" rows="2" maxlength="300" data-campo="cierre">{{ d.cierre }}</textarea>
+        <p class="campo__ayuda">Se ve destacado, después de los párrafos.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-foto">
+    <h2 class="tarjeta__titulo" id="titulo-foto">Foto</h2>
+    {{ k.foto(c, "nosotros", d.foto, "Foto de Nosotros", campo="foto", puede_imagenes=puede_imagenes) }}
+  </section>
+  {{ k.guardar() }}
+</form>
+{{ k.selector(disponible, puede_imagenes) }}
+{% endblock %}

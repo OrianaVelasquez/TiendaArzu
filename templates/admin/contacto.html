@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "_contenido.html" as k %}
+{% block titulo %}Contacto{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/contenido.js"></script>{% endblock %}
+{% block contenido %}
+{% set d = c.datos %}
+<header class="titular titular--con-accion">
+  <div>
+    <h1 class="titular__titulo">Contacto</h1>
+    <p class="titular__bajada">La página Contacto y cómo se nombran los envíos y los pagos en el pie de página y en la ficha de cada pieza. {{ k.ultima(c) }}</p>
+  </div>
+  <a class="boton boton--borde" href="/contacto" target="_blank" rel="noopener">Ver la página <span class="sr">(se abre en otra pestaña)</span></a>
+</header>
+{{ k.datos(c, "/admin/api/contenido/contacto") }}
+
+<form class="ficha ficha--contenido" data-contenido data-listo="Contacto quedó guardado. La tienda ya muestra los cambios." novalidate>
+  <section class="tarjeta" aria-labelledby="titulo-pagina">
+    <h2 class="tarjeta__titulo" id="titulo-pagina">Página Contacto</h2>
+    <div class="formulario">
+      <div class="campo">
+        <label class="campo__etiqueta" for="titulo">Título</label>
+        <input class="campo__control" id="titulo" type="text" maxlength="60" required autocomplete="off" value="{{ d.titulo }}" data-campo="titulo">
+      </div>
+      <div class="campo">
+        <label class="campo__etiqueta" for="bajada">Bajada</label>
+        <textarea class="campo__control campo__control--texto" id="bajada" rows="3" maxlength="300" required data-campo="bajada">{{ d.bajada }}</textarea>
+      </div>
+      {{ k.foto(c, "contacto", d.foto, "Foto de Contacto", campo="foto", puede_imagenes=puede_imagenes) }}
+      <div class="campo">
+        <label class="campo__etiqueta" for="leyenda">Leyenda de la foto <span class="campo__opcional">(opcional)</span></label>
+        <input class="campo__control" id="leyenda" type="text" maxlength="80" autocomplete="off" value="{{ d.leyenda }}" data-campo="leyenda">
+      </div>
+    </div>
+    <p class="tarjeta__ayuda">El WhatsApp, el correo de consultas y las redes se cargan en <a href="/admin/marca">Marca</a> (solo la cuenta de la dueña).</p>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-envios">
+    <h2 class="tarjeta__titulo" id="titulo-envios">Envíos y pagos</h2>
+    <p class="tarjeta__bajada">Cada línea es algo que el checkout ofrece de verdad, así que se puede cambiar cómo se nombra pero no agregar ni quitar líneas. Si cambia lo que ofrece la tienda, hay que cambiar el checkout primero.</p>
+    <div class="formulario">
+      <div class="campo">
+        <label class="campo__etiqueta" for="envio-moto">Envío en moto</label>
+        <input class="campo__control" id="envio-moto" type="text" maxlength="60" required autocomplete="off" value="{{ d.envios.moto }}" data-campo="envios.moto">
+      </div>
+      <div class="campo">
+        <label class="campo__etiqueta" for="envio-retiro">Retiro</label>
+        <input class="campo__control" id="envio-retiro" type="text" maxlength="60" required autocomplete="off" value="{{ d.envios.retiro }}" data-campo="envios.retiro">
+      </div>
+      <div class="campo">
+        <label class="campo__etiqueta" for="envio-envio">Envío a otras localidades</label>
+        <input class="campo__control" id="envio-envio" type="text" maxlength="60" required autocomplete="off" value="{{ d.envios.envio }}" data-campo="envios.envio">
+      </div>
+      <div class="campo">
+        <label class="campo__etiqueta" for="pago-transferencia">Pago por transferencia</label>
+        <input class="campo__control" id="pago-transferencia" type="text" maxlength="60" required autocomplete="off" value="{{ d.pagos.transferencia }}" data-campo="pagos.transferencia">
+      </div>
+    </div>
+  </section>
+  {{ k.guardar() }}
+</form>
+{{ k.selector(disponible, puede_imagenes) }}
+{% endblock %}

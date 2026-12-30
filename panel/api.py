@@ -13,11 +13,13 @@ import config
 from models.medio import TextoAlternativo
 from models.pedido import CambioEstadoPanel, CostoEnvio, EnvioAceptado, NotaInterna, ReenvioCorreo
 from models.color import ColorPaleta
+from models.contenido import (CategoriasDatos, ContactoDatos, MarcaDatos, NosotrosDatos, PortadaDatos,
+                               Testimonio, TestimonioCambios, VersionPortada)
 from models.producto import CambioStock, CambioStockColores, ProductoCambios, ProductoNuevo, SepararStock
 from models.usuario import CambioPassword, Ingreso
 from panel.seguridad import (agente, borrar_cookie, destino_seguro, ip_cliente, origen_permitido,
                              poner_cookie, requiere_csrf, requiere_permiso, requiere_sesion)
-from servicios import acceso, auditoria, colores, correo, medios, panel_pedidos, productos
+from servicios import acceso, auditoria, colores, contenido, correo, medios, panel_pedidos, productos, testimonios
 from servicios import pedidos as servicio_pedidos
 
 router = APIRouter(prefix="/admin/api", tags=["panel"])
@@ -540,6 +542,103 @@ async def editar_color(referencia: str, datos: ColorPaleta, request: Request,
     except colores.ColorError as error:
         raise _error_color(error)
     return {"ok": True, "color": colores.publico(color)}
+
+
+# ---------------------------------------------------------------------------
+# Contenido editable. Cada sección con su permiso: Categorías → productos,
+# Marca → marca (solo la dueña), Portada, Nosotros, Contacto y Testimonios →
+# contenido. Validación en models/contenido.py; reglas en servicios/contenido.py.
+# ---------------------------------------------------------------------------
+def _quien(request: Request, sesion: dict) -> dict:
+    return {"usuario": sesion["usuario"], "ip": ip_cliente(request), "agente": agente(request)}
+
+
+def _error_contenido(error: contenido.ContenidoError | testimonios.TestimonioError) -> HTTPException:
+    return HTTPException(status_code=error.estado, detail={"codigo": error.codigo, "mensaje": error.mensaje,
+                                                           **getattr(error, "extra", {})})
+
+
+async def _guardar_seccion(seccion: str, datos, request: Request, sesion: dict) -> dict:
+    try:
+        resultado = await contenido.guardar(seccion, datos.model_dump(), datos.version, **_quien(request, sesion))
+    except contenido.ContenidoError as error:
+        raise _error_contenido(error)
+    return {"ok": True, "seccion": jsonable_encoder(resultado)}
+
+
+@router.post("/contenido/categorias")
+async def guardar_categorias(datos: CategoriasDatos, request: Request,
+                             sesion: dict = Depends(requiere_permiso("productos"))):
+    return await _guardar_seccion("categorias", datos, request, sesion)
+
+
+@router.post("/contenido/marca")
+async def guardar_marca(datos: MarcaDatos, request: Request, sesion: dict = Depends(requiere_permiso("marca"))):
+    return await _guardar_seccion("marca", datos, request, sesion)
+
+
+@router.post("/contenido/portada")
+async def guardar_portada(datos: PortadaDatos, request: Request,
+                          sesion: dict = Depends(requiere_permiso("contenido"))):
+    """Guarda el borrador: la tienda no cambia hasta publicarlo."""
+    return await _guardar_seccion("portada", datos, request, sesion)
+
+
+@router.post("/contenido/portada/{accion}")
+async def portada_borrador(accion: Literal["publicar", "descartar"], datos: VersionPortada, request: Request,
+                           sesion: dict = Depends(requiere_permiso("contenido"))):
+    hacer = contenido.publicar_portada if accion == "publicar" else contenido.descartar_borrador
+    try:
+        resultado = await hacer(datos.version, **_quien(request, sesion))
+    except contenido.ContenidoError as error:
+        raise _error_contenido(error)
+    return {"ok": True, "seccion": jsonable_encoder(resultado)}
+
+
+@router.post("/contenido/nosotros")
+async def guardar_nosotros(datos: NosotrosDatos, request: Request,
+                           sesion: dict = Depends(requiere_permiso("contenido"))):
+    return await _guardar_seccion("nosotros", datos, request, sesion)
+
+
+@router.post("/contenido/contacto")
+async def guardar_contacto(datos: ContactoDatos, request: Request,
+                           sesion: dict = Depends(requiere_permiso("contenido"))):
+    return await _guardar_seccion("contacto", datos, request, sesion)
+
+
+def _testimonio_id(referencia: str):
+    oid = productos.como_id(referencia)
+    if oid is None:
+        raise HTTPException(status_code=404, detail="Ese testimonio ya no existe.")
+    return oid
+
+
+@router.post("/testimonios", status_code=201)
+async def crear_testimonio(datos: Testimonio, request: Request, sesion: dict = Depends(requiere_permiso("contenido"))):
+    creado = await testimonios.crear(datos.model_dump(), **_quien(request, sesion))
+    return {"ok": True, "testimonio": jsonable_encoder(testimonios.para_panel(creado))}
+
+
+@router.post("/testimonios/{referencia}/eliminar")
+async def eliminar_testimonio(referencia: str, request: Request,
+                              sesion: dict = Depends(requiere_permiso("contenido"))):
+    try:
+        await testimonios.eliminar(_testimonio_id(referencia), **_quien(request, sesion))
+    except testimonios.TestimonioError as error:
+        raise _error_contenido(error)
+    return {"ok": True}
+
+
+@router.post("/testimonios/{referencia}")
+async def editar_testimonio(referencia: str, datos: TestimonioCambios, request: Request,
+                            sesion: dict = Depends(requiere_permiso("contenido"))):
+    cambios = datos.model_dump(exclude={"version"})
+    try:
+        hecho = await testimonios.editar(_testimonio_id(referencia), cambios, datos.version, **_quien(request, sesion))
+    except testimonios.TestimonioError as error:
+        raise _error_contenido(error)
+    return {"ok": True, "testimonio": jsonable_encoder(testimonios.para_panel(hecho))}
 
 
 @router.get("/{resto:path}", include_in_schema=False)

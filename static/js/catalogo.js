@@ -3,7 +3,7 @@
 // para que se pueda compartir un enlace o volver atrás.
 
 import { listarProductos, verProducto } from "./api.js";
-import { el, claveCategoria, nombreCategoria, nombreColor, movimientoReducido } from "./utilidades.js";
+import { el, bajadaCategoria, claveCategoria, nombreCategoria, nombreColor, movimientoReducido } from "./utilidades.js";
 import { crearPieza } from "./piezas.js";
 import { abrirDetalle, cerrarDetalle } from "./detalle.js";
 
@@ -13,6 +13,8 @@ const cajaCats = document.querySelector("[data-cats]");
 const buscar = document.querySelector("[data-buscar]");
 const orden = document.querySelector("[data-orden]");
 const soloStock = document.querySelector("[data-solo-stock]");
+const bajada = document.querySelector("[data-bajada]");
+const bajadaGeneral = bajada?.textContent || "";
 
 let productos = [];
 
@@ -102,6 +104,9 @@ function pintarCategorias() {
 function pintar({ animar = false } = {}) {
   const lista = filtrar();
   rejilla.setAttribute("aria-busy", "false");
+
+  // Con una categoría elegida, la bajada de esa categoría (panel → Categorías)
+  if (bajada) bajada.textContent = (estado.categoria && bajadaCategoria(estado.categoria)) || bajadaGeneral;
 
   const filtros = [];
   if (estado.categoria) filtros.push(nombreCategoria(estado.categoria));

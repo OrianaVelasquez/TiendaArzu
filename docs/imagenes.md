@@ -113,7 +113,9 @@ async def usos_en_productos(medio: dict) -> list[medios.Uso]:
 medios.registrar_fuente("productos", usos_en_productos)
 ```
 
-En la etapa C no hay ninguna fuente registrada. **No se supone** que existan referencias de productos.
+Fuentes registradas hoy: `productos` (fotos de cada producto y de sus colores) y `contenido`
+(`servicios/contenido.py`: fotos de Categorías, Portada, Nosotros y Contacto, también las que están
+solo en el borrador de la portada, que se marcan «(borrador)»). Ver `docs/contenido.md`.
 
 Las reglas son estrictas:
 

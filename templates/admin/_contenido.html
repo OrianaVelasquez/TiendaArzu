@@ -1,0 +1,97 @@
+{#
+  Piezas comunes de las secciones de contenido (Categorías, Marca, Portada,
+  Nosotros, Contacto). Las usa static/admin/contenido.js:
+    data-campo="ruta"         un valor del formulario (ruta con puntos: "redes.instagram", "fotos.0")
+    data-lista / data-item    listas que se pueden ordenar (categorías)
+    data-campo-item           un valor de cada elemento de la lista
+    data-foto                 un campo de foto (id de la biblioteca o vacío = la original)
+#}
+
+{# Un campo de foto. `valor`: id de la biblioteca o None. `original`: {src, alt} o None. #}
+{% macro foto(c, clave_original, valor, etiqueta, campo=None, campo_item=None, puede_imagenes=True) -%}
+{% set original = c.originales.get(clave_original) %}
+{% set elegida = c.fotos.get(valor) if valor else None %}
+<div class="foto-campo" data-foto data-valor="{{ valor or '' }}"
+     {% if campo %}data-campo="{{ campo }}"{% endif %}{% if campo_item %}data-campo-item="{{ campo_item }}"{% endif %}
+     data-original-src="{{ original.src if original else '' }}" data-etiqueta="{{ etiqueta }}">
+  <span class="foto-campo__marco">
+    {% if elegida and elegida.vista %}
+    <img src="{{ elegida.vista }}" alt="" data-foto-vista>
+    {% elif original %}
+    <img src="{{ original.src }}" alt="" data-foto-vista>
+    {% endif %}{# sin foto: contenido.js crea la imagen al elegir una #}
+    <span class="foto-campo__sin" data-foto-sin {% if (elegida and elegida.vista) or original %}hidden{% endif %}>Sin foto</span>
+  </span>
+  <span class="foto-campo__datos">
+    <span class="foto-campo__etiqueta">{{ etiqueta }}</span>
+    <span class="foto-campo__origen" data-foto-origen>
+      {%- if elegida and not elegida.activa %}Está en la papelera: en la tienda se ve la original. Elegí otra.
+      {%- elif elegida %}De la biblioteca: {{ elegida.nombre }}
+      {%- elif original %}Foto original de la tienda
+      {%- else %}Todavía no tiene foto{% endif -%}
+    </span>
+    <span class="foto-campo__botones">
+      {% if puede_imagenes %}
+      <button class="boton boton--borde boton--chico" type="button" data-foto-elegir>Elegir de la biblioteca</button>
+      {% endif %}
+      <button class="boton boton--borde boton--chico" type="button" data-foto-original {% if not valor %}hidden{% endif %}>
+        {{ "Volver a la original" if original else "Quitar la foto" }}</button>
+    </span>
+  </span>
+</div>
+{%- endmacro %}
+
+{# Datos para contenido.js (solo datos, no se ejecuta) #}
+{% macro datos(c, url) -%}
+<script type="application/json" id="datos-contenido">{{ {"version": c.version, "url": url} | tojson }}</script>
+{%- endmacro %}
+
+{# Última edición #}
+{% macro ultima(c) -%}
+{% if c.actualizado %}<span class="titular__nota">Último cambio el {{ c.actualizado | fecha }}{% if c.actualizado_por %} por {{ c.actualizado_por }}{% endif %}.</span>{% endif %}
+{%- endmacro %}
+
+{# Barra de guardar #}
+{% macro guardar(texto="Guardar cambios", nota="Los cambios se ven en la tienda apenas los guardás.") -%}
+<div class="guardar">
+  <p class="formulario__error" data-error-contenido role="alert"></p>
+  <div class="guardar__botones">
+    <span class="guardar__nota">{{ nota }}</span>
+    <button class="boton boton--accion" type="submit">{{ texto }}</button>
+  </div>
+</div>
+{%- endmacro %}
+
+{# Selector de una foto de la biblioteca #}
+{% macro selector(disponible, puede_imagenes) -%}
+{% if puede_imagenes %}
+<dialog class="dialogo dialogo--fotos" data-selector-foto aria-labelledby="selector-titulo">
+  <div class="dialogo__cuerpo">
+    <h2 class="dialogo__titulo" id="selector-titulo">Elegir una foto</h2>
+    <p class="dialogo__texto" data-selector-para></p>
+    <form class="selector__buscar" data-selector-buscar role="search" novalidate>
+      <label class="sr" for="selector-q">Buscar en la biblioteca</label>
+      <input class="campo__control" id="selector-q" type="search" placeholder="Buscar por nombre o descripción" maxlength="60" autocomplete="off">
+      <button class="boton boton--borde" type="submit">Buscar</button>
+    </form>
+    {% if disponible %}
+    <div class="selector__subir">
+      <label class="boton boton--borde boton--chico selector__archivo">
+        Subir una foto nueva
+        <input class="sr" type="file" data-selector-archivo
+               accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif">
+      </label>
+      <span class="selector__estado" data-selector-subida role="status"></span>
+    </div>
+    {% endif %}
+    <ul class="selector" role="list" data-selector-lista aria-label="Fotos de la biblioteca"></ul>
+    <p class="vacio" data-selector-vacio hidden></p>
+    <button class="boton boton--borde boton--chico" type="button" data-selector-mas hidden>Ver más fotos</button>
+    <p class="formulario__error" data-selector-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-selector-cerrar>Cancelar</button>
+    </div>
+  </div>
+</dialog>
+{% endif %}
+{%- endmacro %}

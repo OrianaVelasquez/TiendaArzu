@@ -1340,3 +1340,76 @@ select.campo__control {
 .correo .boton { margin-top: 0.6rem; }
 .acciones--cliente { margin-top: 1rem; }
 .historial__paso--correo .historial__cuenta { background: var(--papel); border-color: var(--verde-hondo); border-radius: 3px; }
+
+/* ---------------------------------------------------- Contenido editable
+   Categorías, Marca, Portada, Nosotros, Contacto y Testimonios: tarjetas
+   apiladas, de lectura cómoda, con la barra de guardar al final. */
+.ficha--contenido { grid-template-columns: minmax(0, 1fr); max-width: 56rem; }
+.guardar__nota { margin-right: auto; align-self: center; color: var(--cacao-suave); font-size: var(--t-chico); }
+
+/* Un campo de foto: miniatura y qué foto es */
+.foto-campo { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0.9rem; align-items: start; }
+.foto-campo__marco {
+  position: relative; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden;
+  border-radius: var(--radio); background: var(--crema); border: 1px solid var(--linea);
+}
+.foto-campo__marco img { width: 100%; height: 100%; object-fit: cover; }
+.foto-campo__sin { color: var(--cacao-suave); font: 400 1.05rem/1 var(--f-mano); text-align: center; padding: 0.5rem; }
+.foto-campo__datos { display: grid; gap: 0.25rem; align-content: start; }
+.foto-campo__etiqueta { font-weight: 700; font-size: var(--t-sm); }
+.foto-campo__origen { color: var(--cacao-suave); font-size: var(--t-chico); overflow-wrap: anywhere; }
+.foto-campo__botones { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.4rem; }
+.fotos-portada { display: grid; gap: 1.1rem; margin-top: 1rem; }
+
+/* Categorías: lista ordenable, una cuenta por fila */
+.orden { list-style: none; margin: 1rem 0 0; padding: 0; counter-reset: orden; }
+.orden__item {
+  counter-increment: orden; display: grid; gap: 1rem; padding: 1.1rem 0; border-top: 1px solid var(--linea);
+}
+.orden__item:first-child { border-top: 0; }
+.orden__mover { display: flex; gap: 0.5rem; align-items: center; }
+.orden__mover::before {
+  content: counter(orden); display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem;
+  border-radius: 50%; background: var(--verde-claro); color: var(--verde-hondo); font-weight: 700; font-size: var(--t-sm);
+}
+.orden__item:first-child [data-subir], .orden__item:last-child [data-bajar] { visibility: hidden; }
+.orden__campos { display: grid; gap: 0.9rem; }
+@media (min-width: 48em) {
+  .orden__item { grid-template-columns: auto minmax(14rem, 1fr) minmax(0, 1.3fr); align-items: start; }
+  .orden__mover { flex-direction: column; }
+}
+
+/* Nosotros: párrafos */
+.parrafos { display: grid; gap: 1rem; }
+.parrafos__quitar { justify-self: start; margin-top: 0.4rem; }
+
+/* Portada: estado del borrador y elegidos */
+.borrador {
+  display: grid; gap: 0.9rem; margin-top: 1.5rem; max-width: 56rem; padding: 1.1rem 1.25rem;
+  border: 1px solid var(--tarjeta-borde); border-radius: 1.125rem; background: var(--tarjeta);
+}
+.borrador--pendiente { border-color: var(--hilo); background: var(--papel); border-style: dashed; }
+.borrador__titulo { font: 700 var(--t-md)/1.3 var(--f-texto); }
+.borrador__texto p { margin-top: 0.3rem; color: var(--cacao-suave); font-size: var(--t-sm); max-width: 62ch; }
+.borrador__botones { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.elegidos-lista { list-style: none; margin: 0; padding: 0; counter-reset: elegido; display: grid; gap: 0.5rem; }
+.elegidos-lista__item {
+  counter-increment: elegido; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem;
+  padding: 0.6rem 0.75rem; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--campo);
+}
+.elegidos-lista__item::before { content: counter(elegido); color: var(--verde-hondo); font-weight: 700; min-width: 1.2rem; }
+.elegidos-lista__nombre { font-weight: 600; overflow-wrap: anywhere; }
+.elegidos-lista__nota { color: var(--rosa-hondo); font-size: var(--t-chico); }
+.elegidos-lista__botones { display: flex; gap: 0.4rem; margin-left: auto; }
+.elegidos-lista__item:first-child [data-subir], .elegidos-lista__item:last-child [data-bajar] { visibility: hidden; }
+.elegidos-agregar { display: grid; gap: 0.45rem 0.6rem; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.elegidos-agregar .campo__etiqueta { grid-column: 1 / -1; }
+
+/* Testimonios */
+.dos-campos--chicos { gap: 0.75rem; }
+@media (min-width: 40em) { .dos-campos--chicos { grid-template-columns: 8rem 1fr; } }
+.testimonios-panel { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+.testimonio-panel { padding: 1.1rem 0; border-top: 1px solid var(--linea); }
+.testimonio-panel:first-child { border-top: 0; }
+.testimonio-panel__estado { font-weight: 700; font-size: var(--t-sm); color: var(--verde-hondo); }
+.testimonio-panel.es-inactivo .testimonio-panel__estado { color: var(--cacao-suave); }

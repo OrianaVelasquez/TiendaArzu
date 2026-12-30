@@ -11,6 +11,20 @@
   decoding="async">
 {%- endmacro %}
 
+{# Foto del contenido editable (servicios/contenido.py): {src, srcset, alt}, de la
+   biblioteca o la original de /static/fotos/. `alt` reemplaza el de la foto
+   (por ejemplo "" cuando el texto de al lado ya la nombra). #}
+{% macro imagen(f, tamanos="(max-width: 700px) 92vw, 45vw", clase="", prioridad=false, alt=none) -%}
+{% if f -%}
+<img class="{{ clase }}"
+  src="{{ f.src }}"
+  {% if f.srcset %}srcset="{{ f.srcset }}" sizes="{{ tamanos }}"{% endif %}
+  alt="{{ f.alt if alt is none else alt }}"
+  {% if prioridad %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %}
+  decoding="async">
+{%- endif %}
+{%- endmacro %}
+
 {# Precio en pesos con separador de miles: 6000 -> $ 6.000 #}
 {% macro precio(valor) -%}
 $ {{ "{:,.0f}".format(valor or 0).replace(",", ".") }}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
-{% import "contenido/marca.html" as marca %}
+{# Título, bajada y foto: panel → Contacto. WhatsApp, correo y redes: panel → Marca. #}
 {% import "partials/macros.html" as m %}
+{% set k = sitio.contacto %}
 {% import "partials/redes.html" as redes %}
 
 {% block titulo %}Contacto · Arzú{% endblock %}
@@ -13,26 +14,26 @@
 {% block contenido %}
 <section class="contacto envoltura" aria-labelledby="titulo-contacto">
   <header class="contacto__cabeza">
-    <h1 id="titulo-contacto">Hablemos</h1>
-    <p class="contacto__bajada">¿Tenés en mente un modelo, una combinación de colores o un regalo especial? Contanos tu idea y lo armamos para vos.</p>
+    <h1 id="titulo-contacto">{{ k.titulo }}</h1>
+    <p class="contacto__bajada">{{ k.bajada }}</p>
   </header>
 
   <figure class="contacto__foto" data-velocidad="-0.04">
-    {{ m.foto("puesto-exhibidor", "Exhibidor de madera de Arzú lleno de aros, en una plaza", tamanos="(max-width: 900px) 80vw, 40vw", prioridad=true) }}
-    <figcaption class="nota-mano">nuestro exhibidor, al aire libre</figcaption>
+    {{ m.imagen(k.foto, tamanos="(max-width: 900px) 80vw, 40vw", prioridad=true) }}
+    {% if k.leyenda %}<figcaption class="nota-mano">{{ k.leyenda }}</figcaption>{% endif %}
   </figure>
 
   <div class="contacto__lado" id="a-medida">
     {#
       Formulario de accesorios a medida. NO hay un endpoint en el backend para
-      recibir consultas: el envío usa un canal configurado en contenido/marca.html
+      recibir consultas: el envío usa un canal cargado en el panel (Marca)
       - `whatsapp`: abre WhatsApp con la consulta escrita, lista para enviar.
       - `correo_consultas`: abre el correo de la persona con la consulta escrita.
       Sin ninguno de los dos, el formulario valida pero avisa que el envío todavía
       no está disponible (nunca muestra un "enviado" falso).
     #}
     <form class="medida" data-form-medida novalidate
-          data-whatsapp="{{ marca.whatsapp }}" data-correo="{{ marca.correo_consultas }}"
+          data-whatsapp="{{ sitio.whatsapp }}" data-correo="{{ sitio.correo_consultas }}"
           aria-labelledby="titulo-medida">
       <h2 id="titulo-medida" class="medida__titulo">Pedí tu accesorio a medida</h2>
 
@@ -94,7 +95,7 @@
 
     <div class="contacto__redes">
       <p>Seguinos en redes</p>
-      {{ redes.iconos(marca.redes, "redes--contacto") }}
+      {{ redes.iconos(sitio.redes, "redes--contacto") }}
     </div>
   </div>
 </section>

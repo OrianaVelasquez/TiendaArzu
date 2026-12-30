@@ -2,16 +2,16 @@
   PIE DE PÁGINA GLOBAL
   Lo incluye base.html, así que es el mismo en todas las páginas
   (inicio, productos y categorías, contacto, nosotros, carrito y fichas).
-  Los datos (envíos, pagos, redes) salen de templates/contenido/marca.html.
+  Los datos (envíos, pagos, redes) se editan en el panel: Marca y Contacto
+  (llegan en `sitio`, ver servicios/contenido.py).
 #}
-{% import "contenido/marca.html" as marca %}
 {% import "partials/redes.html" as redes %}
 <footer class="pie">
   <div class="envoltura pie__rejilla">
     <div class="pie__marca">
       <a class="marca marca--pie" href="/" aria-label="Arzú, ir al inicio">Arzú<span class="marca__punto" aria-hidden="true"></span></a>
       <p>Accesorios hechos a mano, cuenta por cuenta.</p>
-      {{ redes.iconos(marca.redes, "redes--pie") }}
+      {{ redes.iconos(sitio.redes, "redes--pie") }}
     </div>
 
     <nav class="pie__columna" aria-label="Secciones del sitio">
@@ -28,14 +28,14 @@
     <div class="pie__columna">
       <h2>Envíos</h2>
       <ul role="list">
-        {% for e in marca.envios %}<li>{{ e }}</li>{% endfor %}
+        {% for e in sitio.envios %}<li>{{ e }}</li>{% endfor %}
       </ul>
     </div>
 
     <div class="pie__columna">
       <h2>Formas de pago</h2>
       <ul role="list">
-        {% for p in marca.pagos %}<li>{{ p }}</li>{% endfor %}
+        {% for p in sitio.pagos %}<li>{{ p }}</li>{% endfor %}
       </ul>
     </div>
 

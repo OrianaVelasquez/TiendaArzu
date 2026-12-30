@@ -11,7 +11,9 @@ import config
 
 from panel.seguridad import destino_seguro, sesion_opcional
 from models.producto import CATEGORIAS, DESCRIPCION_MAXIMA, MAX_COLORES, MAX_IMAGENES, NOMBRE_COLOR_MAXIMO
-from servicios import acceso, auditoria, colores, medios, panel_pedidos, productos
+from database import db
+from models.contenido import LEMA_MAXIMO, MAX_DESTACADOS, MAX_PARRAFOS, OPINION_MAXIMA, REDES
+from servicios import acceso, auditoria, colores, contenido, medios, panel_pedidos, productos, testimonios
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 plantillas = Jinja2Templates(directory="templates/admin")
@@ -43,23 +45,17 @@ NAVEGACION = [
     {"clave": "pedidos", "nombre": "Pedidos", "url": "/admin/pedidos", "permiso": "pedidos"},
     {"clave": "productos", "nombre": "Productos", "url": "/admin/productos", "permiso": "productos",
      "hijos": [
-         {"clave": "categorias", "nombre": "Categorías", "permiso": "productos", "etapa": "D",
-          "texto": "Vas a ordenar las categorías, cambiar su foto y su bajada, y ocultarlas sin borrarlas."},
+         {"clave": "categorias", "nombre": "Categorías", "url": "/admin/categorias", "permiso": "productos"},
          {"clave": "colores", "nombre": "Colores", "url": "/admin/colores", "permiso": "productos"},
      ]},
     {"clave": "contenido", "nombre": "Contenido", "grupo": True, "hijos": [
-        {"clave": "portada", "nombre": "Portada", "permiso": "contenido", "etapa": "F",
-         "texto": "Vas a editar la portada en borrador, verla antes de publicarla y elegir los destacados."},
-        {"clave": "nosotros", "nombre": "Nosotros", "permiso": "contenido", "etapa": "F",
-         "texto": "Vas a editar los textos y las fotos de la página Nosotros."},
-        {"clave": "contacto", "nombre": "Contacto", "permiso": "contenido", "etapa": "F",
-         "texto": "Vas a editar Contacto y los datos de envíos, pagos y beneficios."},
-        {"clave": "testimonios", "nombre": "Testimonios", "permiso": "contenido", "etapa": "G",
-         "texto": "Vas a cargar reseñas reales de clientas, con su permiso, y elegir cuáles se muestran."},
+        {"clave": "portada", "nombre": "Portada", "url": "/admin/portada", "permiso": "contenido"},
+        {"clave": "nosotros", "nombre": "Nosotros", "url": "/admin/nosotros", "permiso": "contenido"},
+        {"clave": "contacto", "nombre": "Contacto", "url": "/admin/contacto", "permiso": "contenido"},
+        {"clave": "testimonios", "nombre": "Testimonios", "url": "/admin/testimonios", "permiso": "contenido"},
     ]},
     {"clave": "imagenes", "nombre": "Imágenes", "url": "/admin/imagenes", "permiso": "imagenes"},
-    {"clave": "marca", "nombre": "Marca", "permiso": "marca", "etapa": "E",
-     "texto": "Vas a cambiar el nombre, el lema, el logo, el color de acento, las redes y los datos de contacto."},
+    {"clave": "marca", "nombre": "Marca", "url": "/admin/marca", "permiso": "marca"},
     {"clave": "actividad", "nombre": "Actividad", "url": "/admin/actividad", "permiso": "auditoria"},
 ]
 
@@ -290,6 +286,83 @@ async def paleta(request: Request):
     _permisos(sesion, "productos")
     return _pagina(request, sesion, "colores.html", "colores", colores=await colores.listar(incluir_inactivos=True),
                    max_nombre_color=NOMBRE_COLOR_MAXIMO)
+
+
+# ---------------------------------------------------------------------------
+# Contenido editable
+# ---------------------------------------------------------------------------
+async def _contenido(request: Request, seccion: str, permiso: str, plantilla: str, **extra):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    permisos = _permisos(sesion, permiso)
+    datos = await contenido.para_panel(seccion)
+    return _pagina(request, sesion, plantilla, seccion, c=datos, puede_imagenes="imagenes" in permisos,
+                   disponible=medios.disponible()[0], **extra)
+
+
+async def _productos_para_elegir() -> list[dict]:
+    """Productos que se pueden destacar en la portada (los archivados no)."""
+    documentos = await db.productos.find(
+        productos.de_la_tienda({"estado": {"$ne": "archivado"}}),
+        {"nombre": 1, "estado": 1, "imagenes": 1, "fotos": 1}).sort("nombre", 1).limit(1000).to_list()
+    return [{"id": str(p["_id"]), "nombre": p.get("nombre") or "Producto sin nombre",
+             "publicado": productos.estado_de(p) == "publicado", "con_foto": productos.tiene_fotos(p)}
+            for p in documentos]
+
+
+@router.get("/categorias")
+async def pagina_categorias(request: Request):
+    return await _contenido(request, "categorias", "productos", "categorias.html")
+
+
+@router.get("/marca")
+async def pagina_marca(request: Request):
+    return await _contenido(request, "marca", "marca", "marca.html", redes=REDES, lema_maximo=LEMA_MAXIMO)
+
+
+@router.get("/portada")
+async def pagina_portada(request: Request):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    _permisos(sesion, "contenido")
+    return await _contenido(request, "portada", "contenido", "portada.html",
+                            productos_elegibles=await _productos_para_elegir(), max_destacados=MAX_DESTACADOS)
+
+
+@router.get("/portada/vista-previa")
+async def vista_previa_portada(request: Request):
+    """La portada de la tienda con el borrador, solo para quien tiene sesión y permiso."""
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    _permisos(sesion, "contenido")
+    from routers.paginas import pagina_inicio   # evita una importación circular al arrancar
+    respuesta = await pagina_inicio(request, vista_previa=True)
+    respuesta.headers["Cache-Control"] = "no-store"
+    respuesta.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return respuesta
+
+
+@router.get("/nosotros")
+async def pagina_nosotros(request: Request):
+    return await _contenido(request, "nosotros", "contenido", "nosotros.html", max_parrafos=MAX_PARRAFOS)
+
+
+@router.get("/contacto")
+async def pagina_contacto(request: Request):
+    return await _contenido(request, "contacto", "contenido", "contacto.html")
+
+
+@router.get("/testimonios")
+async def pagina_testimonios(request: Request):
+    sesion = await sesion_opcional(request)
+    if sesion is None:
+        return _al_ingreso(request)
+    _permisos(sesion, "contenido")
+    return _pagina(request, sesion, "testimonios.html", "testimonios", lista=await testimonios.listar_panel(),
+                   opinion_maxima=OPINION_MAXIMA, maximo_tienda=testimonios.MAXIMO_EN_TIENDA)
 
 
 @router.get("/{clave}")

@@ -66,7 +66,7 @@ function pintarStock() {
 }
 
 // Consulta por WhatsApp: el enlace sólo existe si hay un número configurado
-// en templates/contenido/marca.html (`whatsapp`). El mensaje nombra la pieza.
+// en el panel (Marca → WhatsApp). El mensaje nombra la pieza.
 function pintarConsulta() {
   const enlace = dialogo.querySelector("[data-consulta-whatsapp]");
   if (!enlace) return;

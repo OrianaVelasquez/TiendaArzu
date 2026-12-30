@@ -1,4 +1,4 @@
-{% import "contenido/marca.html" as marca with context %}
+{# `sitio`: contenido editable desde el panel (routers/paginas.py → servicios/contenido.py) #}
 {% import "partials/macros.html" as m %}
 {% set ruta = request.url.path %}
 <!DOCTYPE html>
@@ -8,7 +8,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block titulo %}Arzú · Accesorios hechos a mano{% endblock %}</title>
-  <meta name="description" content="{% block descripcion %}Aros, pulseras, collares, anillos y tobilleras hechos a mano, cuenta por cuenta. {{ marca.lema }}{% endblock %}">
+  <meta name="description" content="{% block descripcion %}Aros, pulseras, collares, anillos y tobilleras hechos a mano, cuenta por cuenta. {{ sitio.lema }}{% endblock %}">
+  {% if vista_previa %}<meta name="robots" content="noindex, nofollow">{% endif %}
   <script>document.documentElement.classList.add("js")</script>
   <meta name="theme-color" content="#f5f5dc">
   <meta property="og:site_name" content="Arzú">
@@ -30,6 +31,11 @@
 
 <body class="{% block clase_body %}{% endblock %}">
   <a class="saltar-contenido" href="#contenido">Saltar al contenido</a>
+  {% if vista_previa %}
+  <p class="vista-previa" role="status">Vista previa del borrador de la portada: así se va a ver cuando lo publiques. La tienda todavía muestra la versión publicada. <a href="/admin/portada">Volver al panel</a></p>
+  {% endif %}
+  {# Nombres y bajadas de las categorías para el catálogo (static/js/utilidades.js) #}
+  <script type="application/json" id="datos-categorias">{{ sitio.categorias_catalogo | tojson }}</script>
 
   <header class="cabecera" data-cabecera>
     <div class="cabecera__barra">
@@ -45,9 +51,9 @@
               <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <div class="panel-cats" id="panel-categorias" data-panel-cats inert>
-              {% for c in marca.categorias %}
+              {% for c in sitio.categorias %}
               <a class="panel-cats__item" href="/productos-tienda?categoria={{ c.clave }}">
-                <span class="panel-cats__foto">{{ m.foto(c.foto, "", tamanos="140px") }}</span>
+                <span class="panel-cats__foto">{{ m.imagen(c.foto, tamanos="140px", alt="") }}</span>
                 {{ c.nombre }}
               </a>
               {% endfor %}
@@ -86,14 +92,14 @@
       </ul>
       <p class="nota-mano" style="margin-top: 1.5rem; color: var(--cacao-hondo)">Categorías</p>
       <div class="menu-movil__cats">
-        {% for c in marca.categorias %}
+        {% for c in sitio.categorias %}
         <a class="ficha" href="/productos-tienda?categoria={{ c.clave }}">{{ c.nombre }}</a>
         {% endfor %}
       </div>
     </nav>
     <div class="menu-movil__pie">
       <span class="menu-movil__foto" aria-hidden="true">{{ m.foto("aros-tejidos-celestes", "", tamanos="160px") }}</span>
-      <p>{{ marca.lema }}</p>
+      <p>{{ sitio.lema }}</p>
     </div>
   </div>
 

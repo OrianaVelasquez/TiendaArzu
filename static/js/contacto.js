@@ -1,6 +1,6 @@
 // Formulario de accesorios a medida (página de Contacto).
 // Valida los campos y arma la consulta. El backend NO tiene un endpoint para
-// consultas, así que el envío usa el canal configurado en contenido/marca.html:
+// consultas, así que el envío usa el canal cargado en el panel (Marca):
 //   whatsapp → abre WhatsApp con el mensaje escrito (la persona lo envía).
 //   correo   → abre su programa de correo con el mensaje escrito.
 // Si no hay ningún canal, se avisa con honestidad: nunca se simula un envío.

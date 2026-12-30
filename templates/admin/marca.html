@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "_contenido.html" as k %}
+{% block titulo %}Marca{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/contenido.js"></script>{% endblock %}
+{% block contenido %}
+{% set d = c.datos %}
+<header class="titular">
+  <h1 class="titular__titulo">Marca</h1>
+  <p class="titular__bajada">El lema, las redes y por dónde te escriben las clientas. El nombre, el logo y los colores de la tienda son parte del diseño y no se cambian desde acá.
+    {{ k.ultima(c) }}</p>
+</header>
+{{ k.datos(c, "/admin/api/contenido/marca") }}
+
+<form class="ficha ficha--contenido" data-contenido data-listo="Marca guardada. La tienda ya muestra los cambios." novalidate>
+  <section class="tarjeta" aria-labelledby="titulo-lema">
+    <h2 class="tarjeta__titulo" id="titulo-lema">Lema</h2>
+    <div class="formulario">
+      <div class="campo">
+        <label class="campo__etiqueta" for="lema">Lema</label>
+        <input class="campo__control" id="lema" type="text" maxlength="{{ lema_maximo }}" required autocomplete="off"
+               value="{{ d.lema }}" data-campo="lema" aria-describedby="ayuda-lema">
+        <p class="campo__ayuda" id="ayuda-lema">Aparece en la portada, en el menú del celular y en la descripción para buscadores. En la portada, lo que va después de la primera coma se destaca.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-redes">
+    <h2 class="tarjeta__titulo" id="titulo-redes">Redes</h2>
+    <p class="tarjeta__bajada">Los íconos del pie de página y de Contacto. Sin enlace, el ícono se ve atenuado y no lleva a ningún lado.</p>
+    <div class="formulario">
+      {% for clave, (nombre, dominios) in redes.items() %}
+      <div class="campo">
+        <label class="campo__etiqueta" for="red-{{ clave }}">{{ nombre }} <span class="campo__opcional">(opcional)</span></label>
+        <input class="campo__control" id="red-{{ clave }}" type="url" inputmode="url" maxlength="200" autocomplete="off" spellcheck="false"
+               value="{{ d.redes[clave] or '' }}" data-campo="redes.{{ clave }}" placeholder="https://www.{{ dominios[0] }}/…">
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-consultas">
+    <h2 class="tarjeta__titulo" id="titulo-consultas">Consultas</h2>
+    <p class="tarjeta__bajada">Por dónde llegan las consultas de «Pedí tu accesorio a medida» (Contacto) y de la ficha de cada pieza. Mientras los dos estén vacíos, el formulario avisa que todavía no puede enviar.</p>
+    <div class="formulario">
+      <div class="campo">
+        <label class="campo__etiqueta" for="whatsapp">WhatsApp <span class="campo__opcional">(opcional)</span></label>
+        <input class="campo__control" id="whatsapp" type="tel" inputmode="tel" maxlength="20" autocomplete="off"
+               value="{{ d.whatsapp }}" data-campo="whatsapp" placeholder="5493511234567" aria-describedby="ayuda-whatsapp">
+        <p class="campo__ayuda" id="ayuda-whatsapp">Con código de país (54), el 9 de celular y el código de área, sin el 0 ni el 15. Con número, la ficha de cada pieza muestra «Consultar por WhatsApp».</p>
+      </div>
+      <div class="campo">
+        <label class="campo__etiqueta" for="correo">Correo para consultas <span class="campo__opcional">(opcional)</span></label>
+        <input class="campo__control" id="correo" type="email" inputmode="email" maxlength="120" autocomplete="off" spellcheck="false"
+               value="{{ d.correo_consultas or '' }}" data-campo="correo_consultas" placeholder="consultas@…">
+      </div>
+    </div>
+  </section>
+  {{ k.guardar() }}
+</form>
+{% endblock %}

@@ -56,6 +56,28 @@ ACCIONES = {
     "color_editado": "Editó un color de la paleta",
     "color_desactivado": "Desactivó un color de la paleta",
     "color_activado": "Volvió a activar un color de la paleta",
+    # Contenido editable: Categorías, Marca, Nosotros y Contacto (se publican al
+    # guardar) y Portada (borrador, publicación). El detalle guarda la sección y
+    # qué campos cambiaron, no los textos.
+    "contenido_editado": "Editó el contenido de la tienda",
+    "portada_borrador": "Guardó cambios en el borrador de la portada",
+    "portada_publicada": "Publicó la portada",
+    "portada_descartada": "Descartó el borrador de la portada",
+    # Testimonios: el detalle guarda solo el id y el puntaje, nunca el nombre ni el texto.
+    "testimonio_creado": "Cargó un testimonio",
+    "testimonio_editado": "Editó un testimonio",
+    "testimonio_activado": "Mostró un testimonio en la tienda",
+    "testimonio_desactivado": "Ocultó un testimonio de la tienda",
+    "testimonio_eliminado": "Borró un testimonio",
+}
+
+# Nombres legibles de los campos del contenido, para la lista de actividad
+_CAMPOS_CONTENIDO = {
+    "categorias": "categorías", "lema": "lema", "redes": "redes", "whatsapp": "WhatsApp",
+    "correo_consultas": "correo de consultas", "bajada": "bajada", "fotos": "fotos",
+    "elegidos_titulo": "título de los elegidos", "elegidos_bajada": "bajada de los elegidos",
+    "destacados": "productos elegidos", "titulo": "título", "firma": "frase manuscrita", "parrafos": "texto",
+    "cierre": "cierre", "foto": "foto", "leyenda": "leyenda de la foto", "envios": "envíos", "pagos": "pagos",
 }
 
 # Cómo se cuenta cada cambio de color de un producto (producto_colores)
@@ -146,6 +168,11 @@ def _resumen(evento: dict) -> str | None:
         return detalle["nombre"]
     if evento["accion"].startswith("producto_") and detalle.get("nombre"):
         return detalle["nombre"]
+    if evento["accion"] in ("contenido_editado", "portada_borrador", "portada_publicada") and detalle.get("nombre"):
+        campos = [_CAMPOS_CONTENIDO.get(c, c) for c in detalle.get("cambios") or []]
+        return f"{detalle['nombre']}: {', '.join(campos)}" if campos else detalle["nombre"]
+    if evento["accion"] == "testimonio_creado" or evento["accion"] == "testimonio_editado":
+        return f"{detalle.get('puntaje')} de 5" if detalle.get("puntaje") else None
     if evento["accion"] == "papelera_vaciada":
         n = detalle.get("borradas", 0)
         return f"{n} {'foto borrada' if n == 1 else 'fotos borradas'}"

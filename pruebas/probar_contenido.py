@@ -1,0 +1,603 @@
+"""Pruebas del contenido editable: Categorías, Marca, Portada (con borrador),
+Nosotros, Contacto y Testimonios.
+
+Usan una base DESCARTABLE en el mismo cluster (nunca "mi_tienda") y una carpeta
+temporal para las fotos: las dos se borran al terminar. Toman una "huella" de la
+base real antes y después para comprobar que no cambió ni un documento.
+
+    .venv/Scripts/python.exe pruebas/probar_contenido.py
+"""
+
+import asyncio
+import copy
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
+CARPETA = Path(tempfile.mkdtemp(prefix="arzu_contenido_"))
+os.environ["MONGODB_DB"] = BASE
+os.environ["CORREO_MODO"] = "prueba"   # correos en memoria: nunca sale nada
+os.environ["PEDIDOS_POR_IP_15_MIN"] = os.environ["PEDIDOS_POR_IP_DIA"] = "100000"
+os.environ["MEDIA_LOCAL_DIR"] = str(CARPETA)
+os.environ["ALMACENAMIENTO"] = "local"
+os.environ["ENTORNO"] = "desarrollo"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import httpx  # noqa: E402
+from bson import ObjectId, json_util  # noqa: E402
+from PIL import Image  # noqa: E402
+
+import config  # noqa: E402
+from database import db  # noqa: E402
+from main import app  # noqa: E402
+from security import hashear  # noqa: E402
+from servicios import acceso, contenido, medios, testimonios  # noqa: E402
+
+assert db.name == BASE and BASE != "mi_tienda"
+
+ORIGEN = "https://prueba"
+CLAVE_DUENA = "Collares de Perlas 2026"
+CLAVE_EDITOR = "Pulseras Tejidas 2026"
+resultados = []
+
+
+def comprobar(nombre, condicion, detalle=""):
+    resultados.append((nombre, bool(condicion)))
+    print(("OK   " if condicion else "FALLA"), nombre, detalle if not condicion else "")
+
+
+def cliente(ip="127.0.0.1", origen=ORIGEN):
+    transporte = httpx.ASGITransport(app=app, client=(ip, 5000))
+    return httpx.AsyncClient(transport=transporte, base_url=ORIGEN, headers={"Origin": origen} if origen else {})
+
+
+async def ingresar(c, usuario, password):
+    r = await c.post("/admin/api/ingresar", json={"usuario": usuario, "password": password})
+    assert r.status_code == 200, r.text
+    pagina = await c.get("/admin")
+    return re.search(r'<meta name="csrf" content="([^"]+)"', pagina.text).group(1)
+
+
+def foto(color):
+    imagen = Image.new("RGB", (900, 700), color)
+    for x in range(0, 900, 120):
+        imagen.paste((x % 255, 40, 200), (x, 0, x + 4, 700))
+    salida = io.BytesIO()
+    imagen.save(salida, format="JPEG", quality=90)
+    return salida.getvalue()
+
+
+def defecto(seccion, **cambios):
+    datos = contenido._para_editar(seccion, copy.deepcopy(contenido.DEFECTOS[seccion]))
+    datos.update(cambios)
+    return datos
+
+
+def categorias(version, **por_clave):
+    """Las seis categorías por defecto, con cambios por clave: aros={"nombre": ...}."""
+    lista = defecto("categorias")["categorias"]
+    for c in lista:
+        c.update(por_clave.get(c["clave"], {}))
+    return {"categorias": lista, "version": version}
+
+
+def detalle(r):
+    try:
+        d = r.json().get("detail")
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {"lista": d}
+
+
+async def huella_real():
+    """SHA-256 de todos los documentos de la base real (solo lectura)."""
+    from pymongo import AsyncMongoClient
+    otro = AsyncMongoClient(os.environ["MONGODB_URL"])
+    real = otro["mi_tienda"]
+    resumen = {}
+    for nombre in sorted(await real.list_collection_names()):
+        documentos = await real[nombre].find({}).sort("_id", 1).to_list()
+        resumen[nombre] = hashlib.sha256(json_util.dumps(documentos, sort_keys=True).encode()).hexdigest()
+    await otro.close()
+    return resumen
+
+
+async def main():
+    huella_antes = await huella_real()
+    await acceso.asegurar_indices()
+    await contenido.asegurar_indices()
+    await testimonios.asegurar_indices()
+    await medios.asegurar_indices()
+    await db.usuarios.insert_one({"username": "duena_prueba", "password": hashear(CLAVE_DUENA),
+                                  "rol": "duena", "tienda_id": config.TIENDA_ID})
+    await db.usuarios.insert_one({"username": "editor_prueba", "password": hashear(CLAVE_EDITOR),
+                                  "rol": "editor", "tienda_id": config.TIENDA_ID})
+    base_producto = {"categoria": "aros", "tipo": None, "colores": [], "fotos": [], "stock": 5}
+    p_activo = (await db.productos.insert_one({"nombre": "Aros Luna", "precio": 3000, **base_producto})).inserted_id
+    p_otro = (await db.productos.insert_one({"nombre": "Pulsera Sol", "precio": 2500, **base_producto,
+                                             "categoria": "pulseras"})).inserted_id
+    p_archivado = (await db.productos.insert_one({"nombre": "Collar Viejo", "precio": 1000, **base_producto,
+                                                  "estado": "archivado"})).inserted_id
+    p_garg = (await db.productos.insert_one({"nombre": "Gargantilla Mar", "precio": 4000, **base_producto,
+                                             "categoria": "gargantillas"})).inserted_id
+
+    # ================================================== Sin nada guardado: igual que antes
+    async with cliente(origen=None) as tienda:
+        inicio = (await tienda.get("/")).text
+        comprobar("sin contenido guardado: el inicio muestra el lema de siempre",
+                  "Todo en exceso es malo," in inicio and "<em>menos los accesorios.</em>" in inicio)
+        comprobar("…las fotos originales de la portada", "puesto-exhibidor-640.webp" in inicio
+                  and "pulsera-flores-bandeja-640.webp" in inicio and "aros-tejidos-celestes-640.webp" in inicio)
+        comprobar("…el menú con las 5 categorías y sin Gargantillas",
+                  all(f"cat-{c}-640.webp" in inicio for c in ("aros", "pulseras", "collares", "anillos", "tobilleras"))
+                  and "?categoria=gargantillas" not in inicio)
+        comprobar("…las redes de siempre", "instagram.com/arzu_tuestilo" in inicio
+                  and "facebook.com/Arzu.tuestilo" in inicio and "tiktok.com/@arztuestilo" in inicio)
+        comprobar("…sin testimonios inventados", 'class="testimonios"' not in inicio)
+        comprobar("…y sin botón de WhatsApp en el detalle (falta el número)", "data-consulta-whatsapp" not in inicio)
+        datos_cat = json.loads(re.search(r'id="datos-categorias">(.*?)</script>', inicio).group(1))
+        comprobar("…el catálogo recibe nombres y bajadas de las 6 categorías",
+                  set(datos_cat) == {"aro", "pulsera", "collar", "anillo", "tobillera", "gargantilla"}
+                  and datos_cat["aro"]["bajada"] == "Tejidos, colgantes y con perlas")
+        nosotros = (await tienda.get("/nosotros")).text
+        comprobar("…Nosotros con sus textos y su foto", "las 15 mascotas" in nosotros
+                  and "pulsera-flores-muneca-640.webp" in nosotros)
+        contacto_html = (await tienda.get("/contacto")).text
+        comprobar("…Contacto con su título, envíos y pago", "Hablemos" in contacto_html
+                  and "Retiro en Nueva Córdoba" in contacto_html and "Transferencia bancaria" in contacto_html)
+        comprobar("la tienda no expone la vista previa", "vista-previa" not in inicio)
+
+    async with cliente() as anonimo:
+        r = await anonimo.post("/admin/api/contenido/marca", json={})
+        comprobar("sin sesión: guardar contenido → 401", r.status_code == 401, r.status_code)
+        r = await anonimo.get("/admin/portada/vista-previa", follow_redirects=False)
+        comprobar("sin sesión: la vista previa lleva al ingreso", r.status_code in (302, 303)
+                  and "/admin/ingresar" in r.headers.get("location", ""), r.status_code)
+        r = await anonimo.post("/admin/api/testimonios", json={})
+        comprobar("sin sesión: crear testimonio → 401", r.status_code == 401)
+
+    # ================================================== Editor
+    async with cliente() as ed:
+        csrf_ed = await ingresar(ed, "editor_prueba", CLAVE_EDITOR)
+        he = {"X-CSRF-Token": csrf_ed}
+        panel = (await ed.get("/admin")).text
+        comprobar("editor: el menú enlaza Categorías, Portada, Nosotros, Contacto y Testimonios",
+                  all(f'href="/admin/{x}"' in panel for x in ("categorias", "portada", "nosotros", "contacto",
+                                                               "testimonios")))
+        comprobar("editor: no ve Marca en el menú", 'href="/admin/marca"' not in panel)
+        comprobar("el inicio del panel ya no anuncia secciones «Lo que viene»", "Lo que viene" not in panel)
+        r = await ed.get("/admin/marca")
+        comprobar("editor: la página de Marca → 403", r.status_code == 403, r.status_code)
+        r = await ed.post("/admin/api/contenido/marca", headers=he, json={**defecto("marca"), "version": 0})
+        comprobar("editor: guardar Marca → 403", r.status_code == 403, r.status_code)
+        for pagina in ("categorias", "portada", "nosotros", "contacto", "testimonios"):
+            r = await ed.get(f"/admin/{pagina}")
+            comprobar(f"editor: /admin/{pagina} → 200", r.status_code == 200, r.status_code)
+        r = await ed.post("/admin/api/contenido/nosotros", json={**defecto("nosotros"), "version": 0})
+        comprobar("sin la cabecera CSRF → 403", r.status_code == 403, r.status_code)
+        r = await ed.post("/admin/api/contenido/nosotros", headers={"X-CSRF-Token": "otro"},
+                          json={**defecto("nosotros"), "version": 0})
+        comprobar("con un CSRF que no es el de la sesión → 403", r.status_code == 403)
+        async with cliente(origen="https://otro-sitio.example") as ajeno:
+            ajeno.cookies = ed.cookies
+            r = await ajeno.post("/admin/api/contenido/nosotros", headers=he,
+                                 json={**defecto("nosotros"), "version": 0})
+            comprobar("desde otro origen → 403", r.status_code == 403, r.status_code)
+
+        # ---------------- Nosotros (publica al guardar)
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he, json=defecto(
+            "nosotros", titulo="Quiénes somos", parrafos=["Primer párrafo de prueba.", "  ", "Segundo   párrafo."],
+            version=0))
+        comprobar("editor: guarda Nosotros", r.status_code == 200, r.text[:300])
+        seccion = r.json()["seccion"]
+        comprobar("…los párrafos vacíos se descartan y los espacios se ordenan",
+                  seccion["datos"]["parrafos"] == ["Primer párrafo de prueba.", "Segundo párrafo."], seccion["datos"])
+        comprobar("…versión 1", seccion["version"] == 1)
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/nosotros")).text
+            comprobar("la tienda muestra Nosotros al instante", "Quiénes somos" in html
+                      and "Primer párrafo de prueba." in html and "las 15 mascotas" not in html)
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he, json=defecto("nosotros", version=0))
+        comprobar("Nosotros con una versión vieja → 409", r.status_code == 409 and detalle(r)["codigo"] == "version")
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he, json=defecto(
+            "nosotros", titulo="Quiénes somos", parrafos=["Primer párrafo de prueba.", "Segundo párrafo."], version=1))
+        comprobar("guardar sin cambios no sube la versión", r.status_code == 200 and r.json()["seccion"]["version"] == 1)
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he, json=defecto("nosotros", parrafos=[], version=1))
+        comprobar("Nosotros sin párrafos → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he,
+                          json=defecto("nosotros", parrafos=["x"] * 9, version=1))
+        comprobar("Nosotros con más de 8 párrafos → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he,
+                          json=defecto("nosotros", titulo="a" * 61, version=1))
+        comprobar("título demasiado largo → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he,
+                          json={**defecto("nosotros"), "version": 1, "extra": "no"})
+        comprobar("un campo que no existe → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he,
+                          json=defecto("nosotros", foto=str(ObjectId()), version=1))
+        comprobar("una foto que no está en la biblioteca → 422",
+                  r.status_code == 422 and detalle(r).get("codigo") == "foto_no_disponible", r.text[:200])
+        r = await ed.post("/admin/api/contenido/nosotros", headers=he,
+                          json=defecto("nosotros", foto="no-es-un-id", version=1))
+        comprobar("un id de foto inválido → 422", r.status_code == 422)
+
+        # ---------------- Contacto
+        envios = {"moto": "Moto en toda la ciudad", "retiro": "Retiro en Nueva Córdoba", "envio": "Envíos a todo el país"}
+        r = await ed.post("/admin/api/contenido/contacto", headers=he, json=defecto(
+            "contacto", titulo="Escribinos", envios=envios, version=0))
+        comprobar("editor: guarda Contacto", r.status_code == 200, r.text[:300])
+        r = await ed.post("/admin/api/contenido/contacto", headers=he, json=defecto(
+            "contacto", envios={"moto": "a", "retiro": "b"}, version=1))
+        comprobar("Contacto: no se puede quitar una línea de envío (422)", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/contacto", headers=he, json=defecto(
+            "contacto", envios={**envios, "drone": "Por drone"}, version=1))
+        comprobar("Contacto: no se puede agregar una línea de envío (422)", r.status_code == 422)
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/contacto")).text
+            comprobar("la tienda muestra el nuevo título de Contacto", "Escribinos" in html and "Hablemos" not in html)
+            for ruta in ("/", "/productos-tienda", "/carrito"):
+                comprobar(f"el pie de {ruta} muestra la línea de envío editada",
+                          "Moto en toda la ciudad" in (await tienda.get(ruta)).text)
+
+        # ---------------- Categorías (editor tiene «productos»)
+        r = await ed.post("/admin/api/contenido/categorias", headers=he, json=categorias(
+            0, aros={"nombre": "Aritos", "bajada": "Livianos y con color"}))
+        comprobar("editor: guarda Categorías", r.status_code == 200, r.text[:300])
+        version_cat = r.json()["seccion"]["version"]
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/productos-tienda")).text
+            comprobar("la tienda: el menú usa el nombre nuevo", ">Aritos<" in html, re.findall(r">Arit\w+<", html))
+            datos_cat = json.loads(re.search(r'id="datos-categorias">(.*?)</script>', html).group(1))
+            comprobar("…y el catálogo recibe el nombre y la bajada nuevos",
+                      datos_cat["aro"] == {"nombre": "Aritos", "bajada": "Livianos y con color"})
+        orden = categorias(version_cat)
+        orden["categorias"].reverse()
+        orden["categorias"] = [c for c in orden["categorias"]]
+        for c in orden["categorias"]:
+            if c["clave"] == "aros":
+                c.update(nombre="Aritos", bajada="Livianos y con color")
+        r = await ed.post("/admin/api/contenido/categorias", headers=he, json=orden)
+        comprobar("Categorías: se puede cambiar el orden", r.status_code == 200
+                  and [c["clave"] for c in r.json()["seccion"]["datos"]["categorias"]][0] == "gargantillas")
+        version_cat = r.json()["seccion"]["version"]
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            posiciones = [html.find(f"cat-{c}-640.webp") for c in ("tobilleras", "anillos", "aros")]
+            comprobar("…y el menú de la tienda respeta el orden", posiciones == sorted(posiciones) and -1 not in posiciones)
+        sin_una = categorias(version_cat)
+        sin_una["categorias"] = sin_una["categorias"][:5]
+        r = await ed.post("/admin/api/contenido/categorias", headers=he, json=sin_una)
+        comprobar("Categorías: faltando una → 422 (no se borran)", r.status_code == 422)
+        repetida = categorias(version_cat)
+        repetida["categorias"][5] = dict(repetida["categorias"][0])
+        r = await ed.post("/admin/api/contenido/categorias", headers=he, json=repetida)
+        comprobar("Categorías: una repetida → 422", r.status_code == 422)
+        nueva = categorias(version_cat)
+        nueva["categorias"].append({"clave": "relojes", "nombre": "Relojes", "bajada": "", "foto": None,
+                                    "visible": True})
+        r = await ed.post("/admin/api/contenido/categorias", headers=he, json=nueva)
+        comprobar("Categorías: no se pueden crear nuevas (422)", r.status_code == 422)
+        ninguna = categorias(version_cat, **{k: {"visible": False} for k in config_categorias()})
+        r = await ed.post("/admin/api/contenido/categorias", headers=he, json=ninguna)
+        comprobar("Categorías: todas ocultas → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/categorias", headers=he,
+                          json=categorias(version_cat, gargantillas={"visible": True}))
+        comprobar("Categorías: mostrar Gargantillas sin foto → 422 falta_foto",
+                  r.status_code == 422 and detalle(r).get("codigo") == "falta_foto", r.text[:200])
+        r = await ed.post("/admin/api/contenido/categorias", headers=he,
+                          json=categorias(version_cat, aros={"nombre": "Aritos", "bajada": "Livianos y con color",
+                                                              "visible": False}))
+        comprobar("Categorías: ocultar Aros", r.status_code == 200, r.text[:200])
+        version_cat = r.json()["seccion"]["version"]
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            comprobar("…sale del menú", "?categoria=aros" not in html and "cat-aros-640.webp" not in html)
+            r = await tienda.get("/productos/")
+            nombres = [p["nombre"] for p in r.json()] if r.status_code == 200 else []
+            comprobar("…pero sus productos siguen en el catálogo", "Aros Luna" in nombres, r.status_code)
+
+        # ---------------- Portada (borrador)
+        r = await ed.post("/admin/api/contenido/portada", headers=he, json=defecto(
+            "portada", bajada="Una bajada de borrador.", destacados=[str(p_activo), str(p_otro)], version=0))
+        comprobar("editor: guarda un borrador de la Portada", r.status_code == 200
+                  and r.json()["seccion"]["hay_borrador"], r.text[:300])
+        version_portada = r.json()["seccion"]["version"]
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            comprobar("la tienda sigue mostrando la portada publicada", "Una bajada de borrador." not in html
+                      and "data-ids='[]'" in html)
+        r = await ed.get("/admin/portada/vista-previa")
+        comprobar("la vista previa muestra el borrador", r.status_code == 200 and "Una bajada de borrador." in r.text
+                  and f'"{p_activo}"' in r.text and "vista-previa" in r.text)
+        comprobar("…sin caché y sin indexar", r.headers.get("cache-control") == "no-store"
+                  and "noindex" in r.headers.get("x-robots-tag", "") and 'name="robots"' in r.text)
+        r = await ed.get("/admin/portada")
+        comprobar("el panel muestra que hay cambios sin publicar", r.status_code == 200 and "data-publicar" in r.text
+                  and "Aros Luna" in r.text)
+        r = await ed.post("/admin/api/contenido/portada", headers=he, json=defecto(
+            "portada", destacados=[str(p_archivado)], version=version_portada))
+        comprobar("Portada: un producto archivado → 422", r.status_code == 422
+                  and detalle(r).get("codigo") == "producto_no_disponible", r.text[:200])
+        r = await ed.post("/admin/api/contenido/portada", headers=he, json=defecto(
+            "portada", destacados=[str(p_activo), str(p_activo)], version=version_portada))
+        comprobar("Portada: un elegido repetido → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/portada", headers=he, json=defecto(
+            "portada", destacados=[str(ObjectId()) for _ in range(7)], version=version_portada))
+        comprobar("Portada: más de 6 elegidos → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/portada", headers=he, json=defecto(
+            "portada", fotos=[None, None], version=version_portada))
+        comprobar("Portada: con menos de 3 fotos → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/contenido/portada/publicar", headers=he, json={"version": version_portada + 5})
+        comprobar("publicar con una versión vieja → 409", r.status_code == 409)
+        r = await ed.post("/admin/api/contenido/portada/publicar", headers=he, json={"version": version_portada})
+        comprobar("editor: publica la Portada", r.status_code == 200 and not r.json()["seccion"]["hay_borrador"],
+                  r.text[:300])
+        version_portada = r.json()["seccion"]["version"]
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            ids = json.loads(re.search(r"data-ids='([^']*)'", html).group(1))
+            comprobar("la tienda muestra la portada publicada, con sus elegidos en orden",
+                      "Una bajada de borrador." in html and ids == [str(p_activo), str(p_otro)], ids)
+        r = await ed.post("/admin/api/contenido/portada/publicar", headers=he, json={"version": version_portada})
+        comprobar("publicar sin borrador → 409 sin_borrador", r.status_code == 409
+                  and detalle(r).get("codigo") == "sin_borrador")
+        r = await ed.post("/admin/api/contenido/portada", headers=he, json=defecto(
+            "portada", bajada="Otra idea que no va.", destacados=[str(p_activo), str(p_otro)],
+            version=version_portada))
+        version_portada = r.json()["seccion"]["version"]
+        r = await ed.post("/admin/api/contenido/portada/descartar", headers=he, json={"version": version_portada})
+        comprobar("descartar el borrador vuelve a lo publicado", r.status_code == 200
+                  and r.json()["seccion"]["datos"]["bajada"] == "Una bajada de borrador."
+                  and not r.json()["seccion"]["hay_borrador"])
+        version_portada = r.json()["seccion"]["version"]
+        r = await ed.get("/admin/portada/vista-previa")
+        comprobar("…y la vista previa ya no lo muestra", "Otra idea que no va." not in r.text)
+        # El producto se archiva después de quedar elegido: la tienda no se rompe
+        await db.productos.update_one({"_id": p_otro}, {"$set": {"estado": "archivado"}})
+        async with cliente(origen=None) as tienda:
+            comprobar("un elegido que se archivó no rompe el inicio", (await tienda.get("/")).status_code == 200)
+        r = await ed.get("/admin/portada")
+        comprobar("…y el panel lo señala", r.status_code == 200 and "ya no existe" in r.text)
+        await db.productos.update_one({"_id": p_otro}, {"$unset": {"estado": ""}})
+
+        # ---------------- Testimonios
+        r = await ed.post("/admin/api/testimonios", headers=he, json={
+            "nombre": "Lucía", "opinion": "Me encantaron los aros.", "puntaje": 5, "fecha": "marzo 2026",
+            "permiso": False, "activo": True})
+        comprobar("testimonio activo sin permiso de la persona → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/testimonios", headers=he, json={
+            "nombre": "Lucía", "opinion": "Me encantaron los aros.", "puntaje": 6, "fecha": "",
+            "permiso": True, "activo": True})
+        comprobar("puntaje fuera de 1 a 5 → 422", r.status_code == 422)
+        r = await ed.post("/admin/api/testimonios", headers=he, json={
+            "nombre": "Lucía", "opinion": "Me encantaron los aros.", "puntaje": 5, "fecha": "marzo 2026",
+            "permiso": True, "activo": False})
+        comprobar("crea un testimonio inactivo", r.status_code == 201, r.text[:200])
+        t = r.json()["testimonio"]
+        async with cliente(origen=None) as tienda:
+            comprobar("…que no aparece en la tienda", "Me encantaron los aros." not in (await tienda.get("/")).text)
+        r = await ed.post(f"/admin/api/testimonios/{t['id']}", headers=he, json={
+            **{k: t[k] for k in ("nombre", "opinion", "puntaje", "fecha", "permiso")}, "activo": True,
+            "version": t["version"]})
+        comprobar("lo activa", r.status_code == 200 and r.json()["testimonio"]["activo"], r.text[:200])
+        t = r.json()["testimonio"]
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            comprobar("…y aparece en el inicio con nombre, fecha y puntaje", "Me encantaron los aros." in html
+                      and "Lucía" in html and "marzo 2026" in html and "Puntaje: 5 de 5" in html)
+        r = await ed.post(f"/admin/api/testimonios/{t['id']}", headers=he, json={
+            **{k: t[k] for k in ("nombre", "opinion", "puntaje", "fecha", "permiso", "activo")},
+            "opinion": "Cambio viejo", "version": 1})
+        comprobar("editar con versión vieja → 409", r.status_code == 409)
+        r = await ed.post(f"/admin/api/testimonios/{t['id']}", headers=he, json={
+            **{k: t[k] for k in ("nombre", "opinion", "puntaje", "fecha")}, "permiso": False, "activo": True,
+            "version": t["version"]})
+        comprobar("no se puede quitar el permiso y dejarlo activo (422)", r.status_code == 422)
+        r = await ed.post(f"/admin/api/testimonios/{t['id']}", headers=he, json={
+            **{k: t[k] for k in ("nombre", "opinion", "puntaje", "fecha", "permiso")}, "activo": False,
+            "version": t["version"]})
+        comprobar("lo desactiva", r.status_code == 200 and not r.json()["testimonio"]["activo"])
+        async with cliente(origen=None) as tienda:
+            comprobar("…y sale de la tienda", "Me encantaron los aros." not in (await tienda.get("/")).text)
+        await db.testimonios.insert_many([
+            {"tienda_id": config.TIENDA_ID, "nombre": f"Persona {i}", "opinion": f"Opinión número {i}.",
+             "puntaje": 4, "fecha": "", "permiso": True, "activo": True, "version": 1,
+             "creado": contenido.ahora()} for i in range(14)])
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            comprobar(f"la tienda muestra como mucho {testimonios.MAXIMO_EN_TIENDA}",
+                      html.count('class="testimonio"') == testimonios.MAXIMO_EN_TIENDA, html.count('class="testimonio"'))
+        await db.testimonios.insert_one({"tienda_id": config.TIENDA_ID, "nombre": "Sin permiso",
+                                         "opinion": "No debería verse.", "puntaje": 5, "permiso": False,
+                                         "activo": True, "version": 1, "creado": contenido.ahora()})
+        async with cliente(origen=None) as tienda:
+            comprobar("uno activo pero sin permiso (cargado a mano) no se muestra",
+                      "No debería verse." not in (await tienda.get("/")).text)
+        r = await ed.get("/admin/testimonios")
+        comprobar("el panel lista los testimonios", r.status_code == 200 and "Lucía" in r.text)
+        r = await ed.post(f"/admin/api/testimonios/{t['id']}/eliminar", headers=he)
+        comprobar("borra un testimonio", r.status_code == 200 and await db.testimonios.count_documents(
+            {"_id": ObjectId(t["id"])}) == 0)
+        r = await ed.post(f"/admin/api/testimonios/{t['id']}/eliminar", headers=he)
+        comprobar("borrar uno que ya no existe → 404", r.status_code == 404)
+        r = await ed.post("/admin/api/testimonios/no-es-un-id/eliminar", headers=he)
+        comprobar("un id inválido → 404", r.status_code == 404)
+
+    # ================================================== Dueña: Marca y fotos
+    async with cliente() as c:
+        csrf = await ingresar(c, "duena_prueba", CLAVE_DUENA)
+        h = {"X-CSRF-Token": csrf}
+        r = await c.get("/admin/marca")
+        comprobar("dueña: la página de Marca → 200", r.status_code == 200)
+        marca = defecto("marca", lema="Color en cada detalle, siempre", whatsapp="5493511234567",
+                        correo_consultas="Consultas@Ejemplo.com",
+                        redes={"instagram": "https://www.instagram.com/otra_cuenta/",
+                               "facebook": "https://www.facebook.com/Arzu.tuestilo/", "tiktok": ""})
+        for nombre, cambio in (
+                ("Instagram con http → 422", {"redes": {**marca["redes"], "instagram": "http://instagram.com/x"}}),
+                ("Instagram con otro dominio → 422", {"redes": {**marca["redes"], "instagram": "https://evil.com/instagram.com"}}),
+                ("Facebook con un subdominio falso → 422", {"redes": {**marca["redes"],
+                                                                     "facebook": "https://facebook.com.evil.com/x"}}),
+                ("una red que no existe → 422", {"redes": {**marca["redes"], "youtube": "https://youtube.com/x"}}),
+                ("WhatsApp con letras → 422", {"whatsapp": "351abc4567"}),
+                ("WhatsApp demasiado corto → 422", {"whatsapp": "12345"}),
+                ("correo inválido → 422", {"correo_consultas": "no-es-correo"}),
+                ("lema vacío → 422", {"lema": "   "}),
+                ("lema de más de 120 letras → 422", {"lema": "a" * 121})):
+            r = await c.post("/admin/api/contenido/marca", headers=h, json={**marca, **cambio, "version": 0})
+            comprobar(f"Marca: {nombre}", r.status_code == 422, r.status_code)
+        r = await c.post("/admin/api/contenido/marca", headers=h, json={**marca, "version": 0})
+        comprobar("dueña: guarda Marca", r.status_code == 200, r.text[:300])
+        datos = r.json()["seccion"]["datos"]
+        comprobar("…el correo queda en minúsculas", datos["correo_consultas"] == "consultas@ejemplo.com")
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            comprobar("la tienda: lema nuevo en el encabezado y en la portada", "Color en cada detalle," in html
+                      and "<em>siempre</em>" in html and "Todo en exceso" not in html)
+            comprobar("…Instagram nuevo y sin TikTok (quedó vacío)", "instagram.com/otra_cuenta" in html
+                      and "tiktok.com" not in html)
+            comprobar("…el detalle ofrece consultar por WhatsApp con el número",
+                      'data-numero="5493511234567"' in html)
+            html = (await tienda.get("/contacto")).text
+            comprobar("…el formulario de Contacto usa el WhatsApp y el correo",
+                      'data-whatsapp="5493511234567"' in html and 'data-correo="consultas@ejemplo.com"' in html)
+
+        # ---------------- Fotos de la biblioteca
+        r = await c.post("/admin/api/medios", headers=h, content=foto((30, 140, 90)))
+        comprobar("sube una foto a la biblioteca", r.status_code == 201, r.text[:200])
+        medio = r.json()["medio"]
+        mid = medio["id"]
+        r = await c.post("/admin/api/medios", headers=h, content=foto((200, 60, 120)))
+        otra_id = r.json()["medio"]["id"]
+        documento = await db.medios.find_one({"_id": ObjectId(mid)})
+        url_foto = medios.url(documento, 640)
+        r = await c.post("/admin/api/contenido/categorias", headers=h, json=categorias(
+            version_cat, aros={"nombre": "Aritos", "bajada": "Livianos y con color", "visible": False},
+            gargantillas={"foto": mid, "visible": True, "bajada": "Cortas y al cuello"}))
+        comprobar("Gargantillas con foto de la biblioteca ya se puede mostrar", r.status_code == 200, r.text[:300])
+        version_cat = r.json()["seccion"]["version"]
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            comprobar("…aparece en el menú con su foto", "?categoria=gargantillas" in html and url_foto in html)
+        r = await c.post("/admin/api/contenido/nosotros", headers=h, json=defecto(
+            "nosotros", titulo="Quiénes somos", parrafos=["Primer párrafo de prueba.", "Segundo párrafo."],
+            foto=otra_id, version=1))
+        comprobar("Nosotros con foto de la biblioteca", r.status_code == 200, r.text[:200])
+        r = await c.post("/admin/api/contenido/portada", headers=h, json=defecto(
+            "portada", bajada="Una bajada de borrador.", fotos=[None, otra_id, None],
+            destacados=[str(p_activo), str(p_otro)], version=version_portada))
+        comprobar("borrador de la portada con una foto de la biblioteca", r.status_code == 200, r.text[:200])
+        version_portada = r.json()["seccion"]["version"]
+        r = await c.get(f"/admin/api/medios/{mid}")
+        usos = r.json().get("medio", {}).get("usos") if r.status_code == 200 else None
+        if usos is None:
+            r = await c.post(f"/admin/api/medios/{mid}/papelera", headers=h)
+            usos = detalle(r).get("usos", [])
+        else:
+            r = await c.post(f"/admin/api/medios/{mid}/papelera", headers=h)
+        comprobar("una foto usada en Categorías no va a la papelera (409 en_uso)",
+                  r.status_code == 409 and detalle(r).get("codigo") == "en_uso", r.text[:200])
+        lugares = {(u["seccion"], u["texto"]) for u in detalle(r).get("usos", [])}
+        comprobar("…y dice dónde se usa", ("Categorías", "Gargantillas") in lugares, lugares)
+        r = await c.post(f"/admin/api/medios/{otra_id}/papelera", headers=h)
+        lugares = {(u["seccion"], u["texto"]) for u in detalle(r).get("usos", [])}
+        comprobar("una foto en Nosotros y en el borrador de la portada tampoco",
+                  r.status_code == 409 and ("Nosotros", "Foto de la página") in lugares
+                  and ("Portada", "Fotos de la portada (borrador)") in lugares, lugares)
+        # Si igual terminara en la papelera (p. ej. cargada a mano), la tienda vuelve a la original
+        await db.medios.update_one({"_id": ObjectId(otra_id)}, {"$set": {"estado": "papelera",
+                                                                          "en_papelera_desde": medios.ahora()}})
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/nosotros")).text
+            comprobar("foto en la papelera: Nosotros vuelve a la foto original",
+                      "pulsera-flores-muneca-640.webp" in html)
+        r = await c.post("/admin/api/contenido/portada/publicar", headers=h, json={"version": version_portada})
+        comprobar("no se publica una portada con una foto en la papelera (422)", r.status_code == 422
+                  and detalle(r).get("codigo") == "foto_no_disponible", r.text[:200])
+        r = await c.get("/admin/nosotros")
+        comprobar("el panel avisa que la foto está en la papelera", r.status_code == 200 and "papelera" in r.text)
+        await db.medios.update_one({"_id": ObjectId(otra_id)}, {"$set": {"estado": "activo",
+                                                                          "en_papelera_desde": None}})
+        r = await c.post("/admin/api/contenido/portada/publicar", headers=h, json={"version": version_portada})
+        comprobar("restaurada la foto, la portada se publica", r.status_code == 200, r.text[:200])
+        async with cliente(origen=None) as tienda:
+            html = (await tienda.get("/")).text
+            otra_url = medios.url(await db.medios.find_one({"_id": ObjectId(otra_id)}), 640)
+            comprobar("…y la tienda muestra la foto de la biblioteca en la portada", otra_url in html
+                      and "puesto-exhibidor-640.webp" in html)
+
+        # ---------------- Actividad
+        r = await c.get("/admin/actividad")
+        comprobar("la actividad registra los cambios de contenido", r.status_code == 200 and all(
+            x in r.text for x in ("Marca", "Portada", "Nosotros", "Categorías", "Testimonio")), r.status_code)
+        registros = await db.auditoria.find({"accion": {"$regex": "^testimonio_"}}).to_list()
+        comprobar("la auditoría de testimonios no guarda nombres ni opiniones",
+                  registros and not any("Lucía" in json_util.dumps(x) or "aros" in json_util.dumps(x.get("detalle"))
+                                        for x in registros), len(registros))
+        acciones = {x["accion"] for x in await db.auditoria.find({}).to_list()}
+        comprobar("acciones registradas", {"contenido_editado", "portada_borrador", "portada_publicada",
+                                           "portada_descartada", "testimonio_creado", "testimonio_activado",
+                                           "testimonio_desactivado", "testimonio_eliminado"} <= acciones, acciones)
+        r = await c.get("/admin/no-existe")
+        comprobar("una sección del panel que no existe → 404", r.status_code == 404)
+
+    # ================================================== La tienda sigue funcionando
+    async with cliente(origen=None) as tienda:
+        for ruta in ("/", "/productos-tienda", "/productos-tienda?categoria=gargantillas", "/carrito", "/checkout",
+                     "/contacto", "/nosotros"):
+            comprobar(f"la tienda: {ruta} → 200", (await tienda.get(ruta)).status_code == 200)
+        r = await tienda.get(f"/productos/{p_garg}")
+        comprobar("un producto de Gargantillas sigue disponible", r.status_code == 200)
+
+    # Con MongoDB caído para el contenido, la tienda se ve con lo de siempre
+    original = contenido._documentos
+
+    async def falla():
+        raise RuntimeError("sin conexión")
+    contenido._documentos = falla
+    try:
+        async with cliente(origen=None) as tienda:
+            r = await tienda.get("/")
+            comprobar("si no se puede leer el contenido, la tienda muestra el de siempre",
+                      r.status_code == 200 and "Todo en exceso es malo," in r.text)
+    finally:
+        contenido._documentos = original
+
+    huella_despues = await huella_real()
+    comprobar("la base real (mi_tienda) no cambió ni un documento", huella_antes == huella_despues and huella_antes,
+              [k for k in huella_antes if huella_antes.get(k) != huella_despues.get(k)])
+
+
+def config_categorias():
+    from models.producto import CATEGORIAS
+    return list(CATEGORIAS)
+
+
+async def limpiar():
+    from pymongo import AsyncMongoClient
+    otro = AsyncMongoClient(os.environ["MONGODB_URL"])
+    await otro.drop_database(BASE)
+    quedan = await otro.list_database_names()
+    await otro.close()
+    return BASE not in quedan, "mi_tienda" in quedan
+
+try:
+    asyncio.run(main())
+finally:
+    # Siempre se borran la base descartable y la carpeta temporal, aunque una prueba falle
+    borrada, real = asyncio.run(limpiar())
+    shutil.rmtree(CARPETA, ignore_errors=True)
+print(f"\nBase de prueba {BASE} eliminada: {borrada} | carpeta temporal eliminada: {not CARPETA.exists()} | "
+      f"base real intacta: {real}")
+fallas = [n for n, ok in resultados if not ok]
+print(f"{len(resultados) - len(fallas)}/{len(resultados)} pruebas OK")
+if fallas:
+    sys.exit(1)
