@@ -4,9 +4,9 @@ Tienda en línea de accesorios hechos a mano: aros, pulseras, collares, anillos,
 gargantillas. Incluye la tienda pública, un panel de administración propio y una API pequeña, sin
 plataformas de e-commerce de terceros.
 
-> **Estado:** en desarrollo. Hay un entorno de prueba (staging) publicado en Render con una base
-> de datos separada de la real. La rama actual (`panel/contenido-editable`) **todavía no está
-> desplegada ni mergeada** a `main`. Ver [Despliegue](#despliegue).
+> **Estado:** en desarrollo. Hay un entorno de prueba (staging) publicado en Render, con la
+> versión de `main` y una base de datos separada de la real. La tienda todavía no usa la base
+> real. Ver [Despliegue](#despliegue).
 
 ## Funcionalidades
 
@@ -138,7 +138,8 @@ Suites: `probar_pedidos`, `probar_checkout`, `probar_seguridad`, `probar_panel_a
 
 - **Staging:** publicado en Render (plan gratuito) desde la rama `despliegue/render-free`, con una
   base separada de la real (`arzu_staging`). La configuración está en `render.yaml`.
-- **Rama actual:** `panel/contenido-editable` todavía no está desplegada ni mergeada a `main`.
+- **Versión publicada:** la de `main`. `despliegue/render-free` se adelanta hasta `main` solo
+  agregando commits, y cada despliegue se lanza a mano desde Render.
 - **Limitaciones del plan gratuito:** el disco se borra en cada despliegue (por eso las fotos de
   producción van a R2 y el correo no se simula), el servicio se duerme tras 15 minutos sin visitas
   y no hay consola para correr comandos.
