@@ -48,3 +48,14 @@ static/fotos/encaje-gargantillas-*
 static/fotos/dijes-yin-yang-*
 static/fotos/anillo-perla-mano-*
 static/fotos/pulsera-perlas-mano-*
+
+# Fotos subidas en desarrollo (almacenamiento local del panel)
+media_local/
+
+# Correos simulados en desarrollo (contienen datos de pedidos de prueba)
+correo_local/
+
+# Herramientas locales de Claude y sus skills (se usan en la computadora, no van al repositorio)
+.agents/
+.claude/
+skills-lock.json

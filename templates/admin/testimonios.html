@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block titulo %}Testimonios{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/testimonios.js"></script>{% endblock %}
+
+{% macro campos(t, id) -%}
+<div class="dos-campos">
+  <div class="campo">
+    <label class="campo__etiqueta" for="nombre-{{ id }}">Nombre</label>
+    <input class="campo__control" id="nombre-{{ id }}" name="nombre" type="text" maxlength="60" required autocomplete="off"
+           value="{{ t.nombre if t else '' }}" placeholder="Como quiere que aparezca">
+  </div>
+  <div class="dos-campos dos-campos--chicos">
+    <div class="campo">
+      <label class="campo__etiqueta" for="puntaje-{{ id }}">Puntaje</label>
+      <select class="campo__control" id="puntaje-{{ id }}" name="puntaje">
+        {% for n in range(5, 0, -1) %}<option value="{{ n }}" {% if (t.puntaje if t else 5) == n %}selected{% endif %}>{{ n }} de 5</option>{% endfor %}
+      </select>
+    </div>
+    <div class="campo">
+      <label class="campo__etiqueta" for="fecha-{{ id }}">Fecha <span class="campo__opcional">(opcional)</span></label>
+      <input class="campo__control" id="fecha-{{ id }}" name="fecha" type="text" maxlength="30" autocomplete="off"
+             value="{{ t.fecha if t else '' }}" placeholder="Noviembre 2026">
+    </div>
+  </div>
+</div>
+<div class="campo">
+  <label class="campo__etiqueta" for="opinion-{{ id }}">Opinión</label>
+  <textarea class="campo__control campo__control--texto" id="opinion-{{ id }}" name="opinion" rows="3" maxlength="{{ opinion_maxima }}" required
+            aria-describedby="ayuda-opinion-{{ id }}">{{ t.opinion if t else '' }}</textarea>
+  <p class="campo__ayuda" id="ayuda-opinion-{{ id }}">Con sus palabras, sin corregir el sentido. Hasta {{ opinion_maxima }} caracteres.</p>
+</div>
+<label class="casilla">
+  <input type="checkbox" name="permiso" {% if t and t.permiso %}checked{% endif %}>
+  La persona aceptó que publiquemos su opinión con este nombre
+</label>
+<label class="casilla">
+  <input type="checkbox" name="activo" {% if t and t.activo %}checked{% endif %}>
+  Mostrar en el inicio de la tienda
+</label>
+{%- endmacro %}
+
+{% block contenido %}
+<header class="titular">
+  <h1 class="titular__titulo">Testimonios</h1>
+  <p class="titular__bajada">Opiniones reales de clientas y clientes. Solo se muestran las que tienen su permiso y están marcadas para mostrarse; sin ninguna, el inicio no muestra la sección. Se ven las {{ maximo_tienda }} más recientes.</p>
+</header>
+
+<div class="ficha ficha--contenido">
+  <section class="tarjeta" aria-labelledby="titulo-nuevo">
+    <h2 class="tarjeta__titulo" id="titulo-nuevo">Cargar un testimonio</h2>
+    <form class="formulario" data-testimonio-nuevo novalidate>
+      {{ campos(none, "nuevo") }}
+      <p class="formulario__error" data-error role="alert"></p>
+      <div class="guardar__botones"><button class="boton boton--accion" type="submit">Guardar testimonio</button></div>
+    </form>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="titulo-lista">
+    <div class="tarjeta__cabeza">
+      <h2 class="tarjeta__titulo" id="titulo-lista">Cargados</h2>
+      <span class="tarjeta__dato">{{ lista | length }} {{ "testimonio" if lista | length == 1 else "testimonios" }}, {{ lista | selectattr("activo") | list | length }} en la tienda</span>
+    </div>
+    {% if lista %}
+    <ul class="testimonios-panel" role="list">
+      {% for t in lista %}
+      <li class="testimonio-panel {% if not t.activo %}es-inactivo{% endif %}">
+        <form class="formulario" data-testimonio="{{ t.id }}" data-version="{{ t.version }}" novalidate aria-label="Testimonio de {{ t.nombre }}">
+          <p class="testimonio-panel__estado">{{ "Se ve en la tienda" if t.activo else ("Oculto" if t.permiso else "Oculto: falta marcar el permiso") }}
+            {% if t.actualizado %}<span class="titular__nota">Último cambio el {{ t.actualizado | fecha }}{% if t.actualizado_por %} por {{ t.actualizado_por }}{% endif %}.</span>{% endif %}</p>
+          {{ campos(t, t.id) }}
+          <p class="formulario__error" data-error role="alert"></p>
+          <div class="guardar__botones">
+            <button class="boton boton--borde" type="button" data-borrar>Borrar</button>
+            <button class="boton boton--accion" type="submit">Guardar cambios</button>
+          </div>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="vacio">Todavía no hay testimonios. Cuando una clienta te deje una opinión y acepte que la publiques, cargala acá.</p>
+    {% endif %}
+  </section>
+</div>
+
+<dialog class="dialogo" data-dialogo-borrar aria-labelledby="borrar-titulo">
+  <form class="dialogo__cuerpo" method="dialog" novalidate>
+    <h2 class="dialogo__titulo" id="borrar-titulo">¿Borrar este testimonio?</h2>
+    <p class="dialogo__texto">Se borra del todo y no se puede deshacer. Si solo querés que no se vea, desmarcá «Mostrar en el inicio».</p>
+    <p class="formulario__error" data-borrar-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-borrar-volver>Volver</button>
+      <button class="boton boton--peligro-lleno" type="submit">Borrar del todo</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

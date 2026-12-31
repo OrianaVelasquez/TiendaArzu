@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "_contenido.html" as k %}
+{% block titulo %}Categorías{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/contenido.js"></script>{% endblock %}
+{% block contenido %}
+<header class="titular">
+  <h1 class="titular__titulo">Categorías</h1>
+  <p class="titular__bajada">El orden, el nombre, la foto y la bajada con que aparecen en el menú de la tienda. Una categoría oculta no se ve en el menú, pero sus productos siguen en el catálogo y se pueden comprar.
+    {{ k.ultima(c) }}</p>
+</header>
+{{ k.datos(c, "/admin/api/contenido/categorias") }}
+
+<form class="ficha ficha--contenido" data-contenido data-listo="Categorías guardadas. La tienda ya muestra los cambios." novalidate>
+  <section class="tarjeta" aria-labelledby="titulo-lista">
+    <div class="tarjeta__cabeza">
+      <h2 class="tarjeta__titulo" id="titulo-lista">Las seis categorías</h2>
+      <span class="tarjeta__dato">en el orden del menú</span>
+    </div>
+    <p class="tarjeta__bajada">Son las mismas que se eligen al cargar un producto: no se agregan ni se borran, así ningún producto queda sin categoría. La bajada aparece en el catálogo cuando alguien filtra por esa categoría.</p>
+    <ol class="orden" role="list" data-lista="categorias">
+      {% for cat in c.datos.categorias %}
+      <li class="orden__item" data-item data-nombre="{{ cat.nombre }}">
+        <input type="hidden" data-campo-item="clave" value="{{ cat.clave }}">
+        <div class="orden__mover">
+          <button class="boton boton--borde boton--chico" type="button" data-subir aria-label="Subir {{ cat.nombre }}">Subir</button>
+          <button class="boton boton--borde boton--chico" type="button" data-bajar aria-label="Bajar {{ cat.nombre }}">Bajar</button>
+        </div>
+        {{ k.foto(c, "categoria:" ~ cat.clave, cat.foto, "Foto de " ~ cat.nombre, campo_item="foto", puede_imagenes=puede_imagenes) }}
+        <div class="orden__campos">
+          <div class="campo">
+            <label class="campo__etiqueta" for="nombre-{{ cat.clave }}">Nombre</label>
+            <input class="campo__control" id="nombre-{{ cat.clave }}" type="text" maxlength="30" required autocomplete="off"
+                   value="{{ cat.nombre }}" data-campo-item="nombre">
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="bajada-{{ cat.clave }}">Bajada <span class="campo__opcional">(opcional)</span></label>
+            <input class="campo__control" id="bajada-{{ cat.clave }}" type="text" maxlength="80" autocomplete="off"
+                   value="{{ cat.bajada }}" data-campo-item="bajada" placeholder="Por ejemplo: tejidos y con perlas">
+          </div>
+          <label class="casilla">
+            <input type="checkbox" data-campo-item="visible" {% if cat.visible %}checked{% endif %}>
+            Mostrar en el menú de la tienda
+          </label>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  {{ k.guardar() }}
+</form>
+{{ k.selector(disponible, puede_imagenes) }}
+{% endblock %}

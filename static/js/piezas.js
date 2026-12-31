@@ -40,9 +40,19 @@ export function stickerStock(producto) {
   return null;
 }
 
+// Colores de la tarjeta: con variantes, nombre propio y agotados tachados.
+export function coloresPieza(producto) {
+  const variantes = Array.isArray(producto.variantes) ? producto.variantes : [];
+  if (variantes.length) {
+    return variantes.filter((v) => colorValido(v.hex))
+      .map((v) => ({ hex: v.hex, nombre: v.nombre || nombreColor(v.hex), agotado: (Number(v.stock) || 0) <= 0 }));
+  }
+  return (producto.colores || []).filter(colorValido).map((c) => ({ hex: c, nombre: nombreColor(c), agotado: false }));
+}
+
 export function crearPieza(producto, { destacada = false } = {}) {
   const foto = fotoProducto(producto);
-  const colores = (producto.colores || []).filter(colorValido);
+  const colores = coloresPieza(producto);
   const categoria = nombreCategoria(producto.categoria);
 
   return el("article", { class: `pieza${destacada ? " pieza--destacada" : ""}`, "data-id": producto._id },
@@ -64,7 +74,8 @@ export function crearPieza(producto, { destacada = false } = {}) {
     ),
     colores.length
       ? el("ul", { class: "pieza__colores", "aria-label": "Colores disponibles" },
-        colores.map((c) => el("li", { style: `--c:${c}` }, el("span", { class: "solo-lectores" }, nombreColor(c)))))
+        colores.map((c) => el("li", { style: `--c:${c.hex}`, class: c.agotado ? "es-agotado" : null, title: c.agotado ? `${c.nombre}, sin stock` : c.nombre },
+          el("span", { class: "solo-lectores" }, c.agotado ? `${c.nombre}, sin stock` : c.nombre))))
       : null,
   );
 }

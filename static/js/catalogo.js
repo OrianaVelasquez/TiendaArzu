@@ -3,7 +3,7 @@
 // para que se pueda compartir un enlace o volver atrás.
 
 import { listarProductos, verProducto } from "./api.js";
-import { el, claveCategoria, nombreCategoria, nombreColor, movimientoReducido } from "./utilidades.js";
+import { el, bajadaCategoria, claveCategoria, nombreCategoria, nombreColor, movimientoReducido } from "./utilidades.js";
 import { crearPieza } from "./piezas.js";
 import { abrirDetalle, cerrarDetalle } from "./detalle.js";
 
@@ -13,6 +13,8 @@ const cajaCats = document.querySelector("[data-cats]");
 const buscar = document.querySelector("[data-buscar]");
 const orden = document.querySelector("[data-orden]");
 const soloStock = document.querySelector("[data-solo-stock]");
+const bajada = document.querySelector("[data-bajada]");
+const bajadaGeneral = bajada?.textContent || "";
 
 let productos = [];
 
@@ -47,7 +49,7 @@ const normalizar = (t) => String(t ?? "").toLowerCase().normalize("NFD").replace
 
 function coincideBusqueda(p, q) {
   if (!q) return true;
-  const texto = normalizar([p.nombre, p.categoria, nombreCategoria(p.categoria), p.tipo, ...(p.colores || []).map(nombreColor)].join(" "));
+  const texto = normalizar([p.nombre, p.categoria, nombreCategoria(p.categoria), p.tipo, ...(p.colores || []).map(nombreColor), ...(p.variantes || []).map((v) => v.nombre)].join(" "));
   return normalizar(q).split(/\s+/).filter(Boolean).every((palabra) => texto.includes(palabra));
 }
 
@@ -102,6 +104,9 @@ function pintarCategorias() {
 function pintar({ animar = false } = {}) {
   const lista = filtrar();
   rejilla.setAttribute("aria-busy", "false");
+
+  // Con una categoría elegida, la bajada de esa categoría (panel → Categorías)
+  if (bajada) bajada.textContent = (estado.categoria && bajadaCategoria(estado.categoria)) || bajadaGeneral;
 
   const filtros = [];
   if (estado.categoria) filtros.push(nombreCategoria(estado.categoria));

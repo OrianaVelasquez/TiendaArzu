@@ -4,7 +4,7 @@
 // - Doble clic o reintento: se manda la misma clave (Idempotency-Key) y el
 //   servidor devuelve el pedido ya creado, sin reservar stock dos veces.
 
-import { resumenCheckout, confirmarCheckout, sucursalesAndreani } from "./api.js";
+import { resumenCheckout, confirmarCheckout } from "./api.js";
 import { leerCarrito, guardarCarrito, vaciarCarrito, cantidadTotal, alCambiarCarrito } from "./carrito-estado.js";
 import { el, formatearPrecio, nombreColor, colorValido, movimientoReducido } from "./utilidades.js";
 import { sinFoto } from "./piezas.js";
@@ -29,10 +29,7 @@ const nodos = {
   errorMetodo: $("[data-error-metodo]"),
   zona: $("[data-zona]"),
   domicilio: $("[data-domicilio]"),
-  sucursal: $("[data-sucursal]"),
-  sucursalTexto: $("[data-sucursal-texto]"),
-  sucursalElegir: $("[data-sucursal-elegir]"),
-  sucursalSelect: $("#sucursal"),
+  circunvalacion: $("[data-circunvalacion]"),
   retiro: $("[data-retiro]"),
   avisoCosto: $("[data-aviso-costo]"),
   totalFinal: $("[data-total-final]"),
@@ -52,7 +49,9 @@ let guardandoPropio = false;   // el resumen actualiza el carrito: no volver a p
    Productos del carrito (sólo lo que el servidor necesita)
    --------------------------------------------------------------------------- */
 function itemsDelCarrito() {
-  return leerCarrito().map((i) => ({ producto_id: i.producto_id, cantidad: i.cantidad, color: i.color ?? null }));
+  return leerCarrito().map((i) => ({
+    producto_id: i.producto_id, variante_id: i.variante_id || null, cantidad: i.cantidad, color: i.color ?? null,
+  }));
 }
 
 const metodoElegido = () => nodos.form.elements.metodo.value || null;
@@ -66,8 +65,11 @@ function lineaResumen(linea, { cargando = false } = {}) {
     no_existe: "Ya no está en la tienda.",
     sin_stock: "Se quedó sin stock.",
     stock_insuficiente: `Quedan ${linea.stock}. Ajustá la cantidad.`,
-    color: "Ese color ya no está disponible.",
+    color: "Ese color ya no está disponible. Elegí otro o quitalo del carrito.",
+    elegir_color: "Falta elegir el color.",
+    sin_colores: "Esta pieza ya no tiene colores para elegir.",
   }[linea.motivo];
+  const nombreDelColor = linea.variante?.nombre || (linea.color ? nombreColor(linea.color) : "");
   return el("li", { class: `linea${problema ? " linea--problema" : ""}${cargando ? " linea--cargando" : ""}` },
     el("div", { class: "linea__foto" },
       linea.foto ? el("img", { src: linea.foto, alt: "", loading: "lazy" }) : sinFoto(linea)),
@@ -75,7 +77,7 @@ function lineaResumen(linea, { cargando = false } = {}) {
       el("p", { class: "linea__nombre" }, linea.nombre || "Producto"),
       el("p", { class: "linea__detalle" },
         linea.color && colorValido(linea.color)
-          ? el("span", { class: "linea__color" }, el("span", { style: `--c:${linea.color}`, "aria-hidden": "true" }), nombreColor(linea.color))
+          ? el("span", { class: "linea__color" }, el("span", { style: `--c:${linea.color}`, "aria-hidden": "true" }), nombreDelColor)
           : null,
         el("span", {}, `${linea.cantidad} × ${linea.precio_unitario != null ? formatearPrecio(linea.precio_unitario) : "—"}`)),
     ),
@@ -87,8 +89,16 @@ function lineaResumen(linea, { cargando = false } = {}) {
 function textoEnvio(envio) {
   if (!envio || envio.estado === "sin_elegir") return "Elegí la entrega";
   if (envio.estado === "sin_costo") return "Sin costo";
-  if (envio.estado === "a_cotizar") return "A confirmar";
+  if (envio.estado === "a_cotizar") return "A cotizar";
   return formatearPrecio(envio.costo);
+}
+
+// Sin costo de envío conocido no hay total: nunca se muestra un total que
+// sume un envío que todavía no existe.
+function textoTotal(r) {
+  if (r.total != null) return formatearPrecio(r.total);
+  if (r.envio?.estado === "a_cotizar") return "A confirmar";
+  return "—";
 }
 
 function pintarResumen() {
@@ -107,16 +117,21 @@ function pintarResumen() {
   nodos.lineas.replaceChildren(...resumen.items.map((l) => lineaResumen(l)));
   nodos.subtotal.textContent = formatearPrecio(resumen.subtotal);
   nodos.envio.textContent = textoEnvio(resumen.envio);
-  nodos.total.textContent = formatearPrecio(resumen.total);
-  nodos.totalCorto.textContent = formatearPrecio(resumen.total);
-  nodos.totalFinal.textContent = formatearPrecio(resumen.total);
+  nodos.total.textContent = textoTotal(resumen);
+  nodos.totalFinal.textContent = textoTotal(resumen);
+  nodos.totalCorto.textContent = resumen.total != null
+    ? formatearPrecio(resumen.total)
+    : resumen.envio?.estado === "a_cotizar" ? "Total a confirmar" : `${formatearPrecio(resumen.subtotal)} en productos`;
 
-  const aCotizar = resumen.envio?.estado === "a_cotizar";
+  const estadoEnvio = resumen.envio?.estado;
+  const aCotizar = estadoEnvio === "a_cotizar";
+  nodos.avisoCosto.hidden = !aCotizar;
   nodos.envioNota.hidden = !aCotizar;
-  nodos.envioNota.textContent = aCotizar ? "El total no incluye el envío por Andreani: te lo confirmamos antes del pago." : "";
+  nodos.envioNota.textContent = aCotizar ? "El envío se cotiza aparte: te confirmamos el costo y el total por correo antes del pago." : "";
   nodos.totalAclaracion.textContent = aCotizar
-    ? "Más el envío por Andreani, que te confirmamos antes del pago."
-    : resumen.envio?.estado === "sin_costo" ? "Retiro sin costo de envío." : "";
+    ? `${formatearPrecio(resumen.subtotal)} en productos. El envío se cotiza y te confirmamos el total por correo.`
+    : estadoEnvio === "sin_costo" ? "Retiro sin costo de envío."
+    : estadoEnvio === "tarifa_fija" ? `Incluye ${formatearPrecio(resumen.envio.costo)} del envío en moto.` : "";
 
   if (resumen.listo) {
     nodos.problemas.hidden = true;
@@ -131,20 +146,26 @@ function pintarResumen() {
   }
 }
 
-// Actualiza el carrito guardado con los datos reales (precio, nombre, foto, stock)
+// Actualiza el carrito guardado con los datos reales (precio, nombre, foto, stock).
+// Las líneas van en el mismo orden que el carrito. Un color sólo se completa
+// cuando el servidor lo identificó (carritos anteriores); nunca se cambia por otro.
 function actualizarCarritoLocal() {
   if (!resumen) return;
-  const porId = new Map(resumen.items.filter((l) => l.nombre).map((l) => [l.producto_id, l]));
   const carrito = leerCarrito();
+  if (resumen.items.length !== carrito.length) return;
   let cambio = false;
-  for (const item of carrito) {
-    const l = porId.get(item.producto_id);
-    if (!l) continue;
-    if (item.precio !== l.precio_unitario || item.stock !== l.stock || item.nombre !== l.nombre) {
-      Object.assign(item, { precio: l.precio_unitario, nombre: l.nombre, foto: l.foto, stock: l.stock });
-      cambio = true;
+  carrito.forEach((item, i) => {
+    const l = resumen.items[i];
+    if (!l || l.producto_id !== item.producto_id || !l.nombre) return;
+    const datos = { precio: l.precio_unitario, nombre: l.nombre, foto: l.foto };
+    if (l.stock != null) datos.stock = l.stock;
+    if (l.variante && l.variante_id && (!item.variante_id || item.variante_id === l.variante_id)) {
+      Object.assign(datos, { variante_id: l.variante_id, variante: { nombre: l.variante.nombre, hex: l.variante.hex }, color: l.variante.hex });
     }
-  }
+    for (const [k, v] of Object.entries(datos)) {
+      if (JSON.stringify(item[k]) !== JSON.stringify(v)) { item[k] = v; cambio = true; }
+    }
+  });
   if (!cambio) return;
   guardandoPropio = true;
   guardarCarrito(carrito);
@@ -175,49 +196,18 @@ async function cargarResumen() {
    --------------------------------------------------------------------------- */
 function mostrarMetodo() {
   const metodo = metodoElegido();
-  const andreani = metodo === "andreani_domicilio" || metodo === "andreani_sucursal";
-  nodos.zona.hidden = !andreani;
-  nodos.domicilio.hidden = metodo !== "andreani_domicilio";
-  nodos.sucursal.hidden = metodo !== "andreani_sucursal";
+  const moto = metodo === "moto";
+  const otra = metodo === "otra_localidad";
+  nodos.zona.hidden = !otra;
+  nodos.domicilio.hidden = !(moto || otra);
+  nodos.circunvalacion.hidden = !moto;
   nodos.retiro.hidden = metodo !== "retiro";
-  nodos.avisoCosto.hidden = !andreani;
+  // El aviso de "a cotizar" lo decide el resumen del servidor (la moto puede
+  // tener costo fijo o no); mientras tanto, solo para otra localidad.
+  nodos.avisoCosto.hidden = !(otra || (moto && resumen?.envio?.metodo === "moto" && resumen.envio.estado === "a_cotizar"));
   if (metodo) {
     nodos.metodos.removeAttribute("aria-invalid");
     nodos.errorMetodo.textContent = "";
-  }
-  if (metodo === "andreani_sucursal") buscarSucursales();
-}
-
-let cpConsultado = "";
-async function buscarSucursales() {
-  const cp = normalizarCP(campo("codigo_postal").value);
-  if (!CP_VALIDO.test(cp)) {
-    cpConsultado = "";
-    nodos.sucursalElegir.hidden = true;
-    nodos.sucursalTexto.textContent = "Escribí tu código postal para buscar las sucursales cercanas.";
-    return;
-  }
-  if (cp === cpConsultado) return;
-  cpConsultado = cp;
-  nodos.sucursalTexto.textContent = "Buscando sucursales…";
-  try {
-    const datos = await sucursalesAndreani(cp);
-    if (cp !== cpConsultado) return;
-    if (datos.disponible && datos.sucursales.length) {
-      nodos.sucursalSelect.replaceChildren(
-        el("option", { value: "" }, "Elegí una sucursal"),
-        ...datos.sucursales.map((s) => el("option", { value: s.id }, `${s.nombre} · ${s.direccion}`)));
-      nodos.sucursalElegir.hidden = false;
-      nodos.sucursalTexto.textContent = "Estas son las sucursales cercanas a tu código postal.";
-    } else {
-      nodos.sucursalSelect.replaceChildren();
-      nodos.sucursalElegir.hidden = true;
-      nodos.sucursalTexto.textContent = datos.mensaje;
-    }
-  } catch {
-    cpConsultado = "";
-    nodos.sucursalElegir.hidden = true;
-    nodos.sucursalTexto.textContent = "No pudimos consultar las sucursales ahora. Podés confirmar igual: elegimos la sucursal con vos.";
   }
 }
 
@@ -233,7 +223,8 @@ const REGLAS = {
   nombre: (v) => (limpio(v).length < 2 || limpio(v).split(" ").length < 2) && "Escribí tu nombre y apellido.",
   email: (v) => !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim()) && "Escribí un email válido, por ejemplo nombre@gmail.com.",
   telefono: (v) => (digitos(v).length < 8 || digitos(v).length > 15) && "Escribí un teléfono con código de área, por ejemplo 351 234 5678.",
-  dni: (v) => (digitos(v).length < 7 || digitos(v).length > 8) && "El DNI debe tener 7 u 8 números.",
+  // Opcional: solo se controla si se escribió algo
+  dni: (v) => digitos(v).length > 0 && (digitos(v).length < 7 || digitos(v).length > 8) && "El DNI debe tener 7 u 8 números.",
   codigo_postal: (v) => !CP_VALIDO.test(normalizarCP(v)) && "Escribí un código postal válido, por ejemplo 5000 o X5000ABC.",
   provincia: (v) => !v && "Elegí tu provincia.",
   localidad: (v) => limpio(v).length < 2 && "Escribí tu localidad.",
@@ -244,8 +235,8 @@ const REGLAS = {
 function camposActivos() {
   const metodo = metodoElegido();
   const lista = ["nombre", "email", "telefono", "dni"];
-  if (metodo === "andreani_domicilio" || metodo === "andreani_sucursal") lista.push("codigo_postal", "provincia", "localidad");
-  if (metodo === "andreani_domicilio") lista.push("calle", "numero");
+  if (metodo === "otra_localidad") lista.push("codigo_postal", "provincia", "localidad");
+  if (metodo === "otra_localidad" || metodo === "moto") lista.push("calle", "numero");
   return lista;
 }
 
@@ -264,6 +255,14 @@ function validarCampo(id) {
   return !mensaje;
 }
 
+// Moto: quien compra declara que su domicilio está dentro de Circunvalación
+function validarCircunvalacion() {
+  const casilla = campo("dentro_circunvalacion");
+  const falta = metodoElegido() === "moto" && !casilla.checked;
+  marcar("dentro_circunvalacion", falta ? "Confirmá que tu domicilio está dentro de Circunvalación." : "");
+  return !falta;
+}
+
 function validarTodo() {
   let primero = null;
   for (const id of camposActivos()) {
@@ -273,6 +272,8 @@ function validarTodo() {
     nodos.metodos.setAttribute("aria-invalid", "true");
     nodos.errorMetodo.textContent = "Elegí cómo querés recibir tu pedido.";
     if (!primero) primero = nodos.form.elements.metodo[0];
+  } else if (!validarCircunvalacion() && !primero) {
+    primero = campo("dentro_circunvalacion");
   }
   if (primero) primero.focus();
   return !primero;
@@ -310,32 +311,34 @@ function armarPedido() {
   const f = nodos.form.elements;
   const metodo = metodoElegido();
   const entrega = { metodo };
-  if (metodo !== "retiro") {
+  if (metodo === "moto" || metodo === "otra_localidad") {
     entrega.direccion = {
-      codigo_postal: normalizarCP(f.codigo_postal.value),
-      provincia: f.provincia.value,
-      localidad: limpio(f.localidad.value),
+      calle: limpio(f.calle.value),
+      numero: limpio(f.numero.value),
+      piso: limpio(f.piso.value) || null,
+      departamento: limpio(f.departamento.value) || null,
+      referencias: limpio(f.referencias.value) || null,
     };
-    if (metodo === "andreani_domicilio") {
+    if (metodo === "otra_localidad") {
       Object.assign(entrega.direccion, {
-        calle: limpio(f.calle.value),
-        numero: limpio(f.numero.value),
-        piso: limpio(f.piso.value) || null,
-        departamento: limpio(f.departamento.value) || null,
-        referencias: limpio(f.referencias.value) || null,
+        codigo_postal: normalizarCP(f.codigo_postal.value),
+        provincia: f.provincia.value,
+        localidad: limpio(f.localidad.value),
       });
-    } else if (f.sucursal.value) {
-      entrega.sucursal_id = f.sucursal.value;
+    } else {
+      entrega.dentro_circunvalacion = f.dentro_circunvalacion.checked;
     }
   }
   return {
     nombre: limpio(f.nombre.value),
     email: f.email.value.trim(),
     telefono: f.telefono.value.trim(),
-    dni: digitos(f.dni.value),
+    dni: digitos(f.dni.value) || null,
     items: itemsDelCarrito(),
     entrega,
     notas: f.notas.value.trim() || null,
+    // Solo para detectar un cambio de precio: el servidor nunca los usa como importe
+    subtotal_esperado: resumen?.subtotal ?? null,
     total_esperado: resumen?.total ?? null,
   };
 }
@@ -390,16 +393,24 @@ nodos.form.addEventListener("submit", async (e) => {
       await cargarResumen();
       nodos.resumen.open = true;
       if (error.detalle?.codigo === "total_cambio") {
-        errorGeneral(`Cambió el precio de algún producto. El total ahora es ${formatearPrecio(resumen?.total)}: revisalo y volvé a confirmar.`);
+        errorGeneral(resumen?.total != null
+          ? `Cambió el precio de algún producto. El total ahora es ${formatearPrecio(resumen.total)}: revisalo y volvé a confirmar.`
+          : "Cambió el precio de algún producto. Revisá el resumen y volvé a confirmar.");
       } else {
-        errorGeneral(`${error.message} Quitalo o ajustá la cantidad para seguir.`, { carrito: true });
+        // Los avisos de color ya dicen qué hacer; los de stock, se completan
+        const deColor = /color/i.test(error.message || "");
+        errorGeneral(deColor ? error.message : `${error.message} Quitalo o ajustá la cantidad para seguir.`, { carrito: true });
       }
     } else if (error.estado === 404) {
       await cargarResumen();
       errorGeneral("Uno de los productos ya no existe en la tienda.", { carrito: true });
     } else if (error.estado === 422) {
       const enCampos = marcarErroresServidor(error.detalle);
-      errorGeneral(enCampos ? "Revisá los datos marcados." : error.message);
+      if (!enCampos) await cargarResumen();   // p. ej. falta elegir un color
+      const texto = Array.isArray(error.detalle)
+        ? String(error.detalle[0]?.msg || error.message).replace(/^Value error, /, "")
+        : error.message;
+      errorGeneral(enCampos ? "Revisá los datos marcados." : texto, { carrito: !enCampos && resumen?.listo === false });
     } else if (error.estado === 0) {
       errorGeneral("Se cortó la conexión. Probá de nuevo: si el pedido ya había llegado, no se va a duplicar.");
     } else {
@@ -414,23 +425,25 @@ function mostrarListo(respuesta) {
   nodos.cuerpo.hidden = true;
   $(".pago__volver").hidden = true;
   const metodo = respuesta.entrega?.metodo;
-  const envioTexto = respuesta.entrega?.costo_estado === "a_cotizar"
-    ? `${formatearPrecio(respuesta.subtotal)} en productos, más el envío por Andreani que te confirmamos antes del pago`
-    : `${formatearPrecio(respuesta.total)}${metodo === "retiro" ? ", sin costo de envío" : ""}`;
-  const contacto = {
-    retiro: "para coordinar el pago y el día de retiro en Nueva Córdoba",
-    andreani_domicilio: "para confirmarte el costo de envío y coordinar el pago",
-    andreani_sucursal: "para elegir la sucursal, confirmarte el costo de envío y coordinar el pago",
-  }[metodo] || "para coordinar el pago y la entrega";
+  const pendiente = respuesta.total_confirmado === false;
+  let importes;
+  if (pendiente) {
+    importes = `Productos: ${formatearPrecio(respuesta.subtotal)}. Envío: a cotizar. Total: a confirmar.`;
+  } else if (metodo === "retiro") {
+    importes = `Total: ${formatearPrecio(respuesta.total)}, sin costo de envío.`;
+  } else {
+    importes = `Total: ${formatearPrecio(respuesta.total)} (${formatearPrecio(respuesta.subtotal)} de productos más ${formatearPrecio(respuesta.costo_envio)} de envío).`;
+  }
 
   $("[data-listo-codigo]").textContent = respuesta.numero;
   // Sin repetir datos personales: si hubo un reintento, el pedido guardado es
   // el del primer envío y la pantalla no debe mostrar otros datos.
-  $("[data-listo-texto]").textContent = "¡Gracias por tu compra! Guardá este número por cualquier consulta.";
+  $("[data-listo-texto]").textContent = "Guardá este número por cualquier consulta. Te mandamos el detalle por correo (si no lo ves, revisá la carpeta de spam).";
   $("[data-listo-pasos]").replaceChildren(
-    el("li", {}, `Total: ${envioTexto}.`),
+    el("li", {}, importes),
     el("li", {}, `Entrega: ${respuesta.entrega?.nombre || "a coordinar"}.`),
-    el("li", {}, `Te contactamos por teléfono o WhatsApp ${contacto}.`),
+    el("li", {}, `Todavía no está confirmado el pago${pendiente ? " ni el costo de envío" : ""}.`),
+    el("li", {}, `Te escribimos por correo con los datos para pagar${pendiente ? " y el costo del envío" : ""}${metodo === "retiro" ? ", y para coordinar el retiro" : ""}. No hagas ningún pago hasta recibir nuestras indicaciones.`),
   );
   nodos.listo.hidden = false;
   nodos.listo.focus({ preventScroll: true });
@@ -468,8 +481,9 @@ for (const id of Object.keys(REGLAS)) {
   input.addEventListener("blur", () => { if (input.value || input.hasAttribute("aria-invalid")) validarCampo(id); });
   input.addEventListener("input", () => { if (input.hasAttribute("aria-invalid")) validarCampo(id); });
 }
-campo("codigo_postal").addEventListener("change", () => { if (metodoElegido() === "andreani_sucursal") buscarSucursales(); });
-campo("codigo_postal").addEventListener("blur", () => { if (metodoElegido() === "andreani_sucursal") buscarSucursales(); });
+campo("dentro_circunvalacion").addEventListener("change", () => {
+  if (campo("dentro_circunvalacion").hasAttribute("aria-invalid")) validarCircunvalacion();
+});
 
 alCambiarCarrito(() => {
   if (terminado || guardandoPropio) return;

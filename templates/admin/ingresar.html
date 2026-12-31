@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  {% include "_cabeza.html" %}
+  <title>Ingresar | Panel de Arzú</title>
+  <script type="module" src="/static/admin/ingresar.js"></script>
+</head>
+<body class="panel panel--ingreso">
+  <main class="ingreso" id="contenido">
+    <section class="ingreso__hoja" aria-labelledby="titulo-ingreso">
+      <p class="firma firma--grande" aria-hidden="true">Arzú<span class="firma__punto"></span></p>
+      <h1 id="titulo-ingreso" class="ingreso__titulo">Panel de la tienda</h1>
+      <p class="ingreso__bajada">Ingresá con tu usuario para administrar pedidos, productos y contenido.</p>
+
+      <form class="formulario" data-ingreso data-siguiente="{{ siguiente }}" novalidate>
+        <div class="campo">
+          <label class="campo__etiqueta" for="usuario">Usuario</label>
+          <input class="campo__control" id="usuario" name="usuario" autocomplete="username"
+                 autocapitalize="none" spellcheck="false" maxlength="50" required>
+        </div>
+        <div class="campo">
+          <label class="campo__etiqueta" for="password">Contraseña</label>
+          <div class="campo__con-boton">
+            <input class="campo__control" id="password" name="password" type="password"
+                   autocomplete="current-password" maxlength="200" required>
+            <button class="campo__mostrar" type="button" data-mostrar="password" aria-pressed="false">Mostrar</button>
+          </div>
+        </div>
+        <p class="formulario__error" role="alert" data-error></p>
+        <button class="boton boton--accion boton--ancho" type="submit">Ingresar</button>
+      </form>
+
+      <p class="ingreso__ayuda">¿Olvidaste la contraseña? Se cambia desde la computadora de la tienda con
+        <code>herramientas/admin.py cambiar-password</code>.</p>
+    </section>
+
+    <figure class="ingreso__foto" aria-hidden="true">
+      <img src="/static/fotos/aros-tejidos-celestes-1280.webp" alt="" width="640" height="800">
+    </figure>
+  </main>
+</body>
+</html>

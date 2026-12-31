@@ -1,0 +1,307 @@
+{% extends "base.html" %}
+{% from "_pedidos.html" import estado %}
+{% block titulo %}{% if p %}{{ p.nombre }}{% else %}Nuevo producto{% endif %}{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/producto.js"></script>{% endblock %}
+{% block contenido %}
+{% set nuevo = p is none %}
+{% set archivado = p and p.estado == "archivado" %}
+{% set modo = p.modo if p else "nuevo" %}
+<p class="migas"><a href="/admin/productos{% if p and p.estado != 'publicado' %}?estado={{ p.estado }}{% endif %}">Volver a Productos</a></p>
+
+<header class="titular">
+  <h1 class="titular__titulo titular__titulo--foto">{% if nuevo %}Nuevo producto{% else %}{{ p.nombre }}{% endif %}</h1>
+  {% if nuevo %}
+  <p class="titular__bajada">Podés guardarlo como borrador y publicarlo cuando esté listo.</p>
+  {% else %}
+  <p class="titular__bajada">{{ estado(p.estado, p.estado_nombre) }}
+    {% if p.actualizado %}<span class="titular__nota">Último cambio el {{ p.actualizado | fecha }}{% if p.actualizado_por %} por {{ p.actualizado_por }}{% endif %}.</span>{% endif %}</p>
+  {% endif %}
+</header>
+
+{% if archivado %}
+<div class="papelera-nota papelera-nota--foto" role="status">
+  <p>Está archivado: no se ve en la tienda ni se puede comprar. Conserva sus datos y sus fotos; si lo restaurás vuelve a {{ "la tienda" if p.estado_previo == "publicado" else "Borradores" }}.</p>
+</div>
+{% endif %}
+
+{# Estado inicial para producto.js (solo datos, no se ejecuta) #}
+<script type="application/json" id="datos-producto">{{ {
+  "id": p.id if p else None,
+  "version": p.version if p else 0,
+  "stock": p.stock if p else 0,
+  "imagenes": p.imagenes if p else [],
+  "anteriores": p.fotos_anteriores if p else [],
+  "colores": p.colores if p else [],
+  "modo": modo,
+  "variantes": p.variantes if p else [],
+  "abiertos": (p.abiertos or 0) if p else 0,
+  "paleta": paleta,
+  "maxImagenes": max_imagenes, "maxColores": max_colores, "maxMb": max_mb, "maxNombreColor": max_nombre_color,
+} | tojson }}</script>
+
+{% if p and p.stock_inconsistente %}
+<div class="papelera-nota papelera-nota--alerta" role="alert">
+  <p><strong>Revisá el stock de este producto.</strong> El total guardado ({{ p.stock }}) no coincide con la suma de sus colores. No lo corregimos solo: avisanos para revisarlo antes de cambiar el stock.</p>
+</div>
+{% endif %}
+
+<div class="ficha ficha--producto">
+  <form class="producto-form" data-producto novalidate aria-label="Datos del producto">
+    {# ------------------------------------------------------------- Datos #}
+    <section class="tarjeta" aria-labelledby="titulo-datos">
+      <h2 class="tarjeta__titulo" id="titulo-datos">Datos</h2>
+      <div class="formulario">
+        <div class="campo">
+          <label class="campo__etiqueta" for="nombre">Nombre</label>
+          <input class="campo__control" id="nombre" name="nombre" type="text" maxlength="80" required autocomplete="off"
+                 value="{{ p.nombre if p else '' }}" aria-describedby="error-nombre">
+          <p class="campo__error" id="error-nombre" role="alert"></p>
+        </div>
+        <div class="dos-campos">
+          <div class="campo">
+            <label class="campo__etiqueta" for="categoria">Categoría</label>
+            <select class="campo__control" id="categoria" name="categoria" required aria-describedby="error-categoria">
+              {% if nuevo or not p.categoria %}<option value="">Elegí una</option>{% endif %}
+              {% for clave, nombre in categorias.items() %}
+              <option value="{{ clave }}" {% if p and p.categoria == clave %}selected{% endif %}>{{ nombre }}</option>
+              {% endfor %}
+            </select>
+            {% if p and not p.categoria and p.categoria_original %}<p class="campo__ayuda">Tenía «{{ p.categoria_original }}», que no es una de las seis categorías de la tienda.</p>{% endif %}
+            <p class="campo__error" id="error-categoria" role="alert"></p>
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="tipo">Tipo <span class="campo__opcional">(opcional)</span></label>
+            <input class="campo__control" id="tipo" name="tipo" type="text" maxlength="40" autocomplete="off"
+                   value="{{ p.tipo if p else '' }}" placeholder="Por ejemplo: chokers" aria-describedby="error-tipo">
+            <p class="campo__error" id="error-tipo" role="alert"></p>
+          </div>
+        </div>
+        <div class="campo campo--precio">
+          <label class="campo__etiqueta" for="precio">Precio</label>
+          <div class="campo__prefijo">
+            <span aria-hidden="true">$</span>
+            <input class="campo__control" id="precio" name="precio" type="text" inputmode="decimal" required autocomplete="off"
+                   value="{% if p and p.precio is not none %}{{ (p.precio | int) if p.precio == (p.precio | int) else p.precio }}{% endif %}" placeholder="12500" aria-describedby="ayuda-precio error-precio">
+          </div>
+          <p class="campo__ayuda" id="ayuda-precio">En pesos, sin el signo. {% if p %}Los pedidos ya hechos conservan el precio del momento de la compra.{% endif %}</p>
+          <p class="campo__error" id="error-precio" role="alert"></p>
+        </div>
+        {% if nuevo %}
+        <div class="campo campo--stock" data-stock-general>
+          <label class="campo__etiqueta" for="stock-inicial">Stock</label>
+          <input class="campo__control" id="stock-inicial" name="stock" type="number" inputmode="numeric" min="0" max="100000" step="1" value="0" aria-describedby="ayuda-stock error-stock">
+          <p class="campo__ayuda" id="ayuda-stock">Si tiene colores, el stock se carga en cada color.</p>
+          <p class="campo__error" id="error-stock" role="alert"></p>
+        </div>
+        {% endif %}
+        <div class="campo">
+          <label class="campo__etiqueta" for="descripcion">Descripción <span class="campo__opcional">(opcional)</span></label>
+          <textarea class="campo__control campo__control--texto" id="descripcion" name="descripcion" rows="5" maxlength="{{ max_descripcion }}"
+                    aria-describedby="ayuda-descripcion error-descripcion" placeholder="Materiales, medidas, cómo se cierra…">{{ p.descripcion if p else '' }}</textarea>
+          <p class="campo__ayuda" id="ayuda-descripcion">Texto simple: se respetan los saltos de línea. <span data-cuenta-descripcion>{{ (p.descripcion if p else '') | length }}</span> de {{ max_descripcion }} caracteres.</p>
+          <p class="campo__error" id="error-descripcion" role="alert"></p>
+        </div>
+      </div>
+    </section>
+
+    {# ------------------------------------------------------------- Fotos #}
+    <section class="tarjeta" aria-labelledby="titulo-fotos">
+      <div class="tarjeta__cabeza">
+        <h2 class="tarjeta__titulo" id="titulo-fotos">Fotos</h2>
+        <span class="tarjeta__dato" data-fotos-cuenta></span>
+      </div>
+      <p class="tarjeta__bajada">La primera es la principal: es la que se ve en el catálogo. Hasta {{ max_imagenes }} fotos.</p>
+      <ol class="fotos-producto" role="list" data-fotos aria-label="Fotos elegidas"></ol>
+      <p class="vacio" data-fotos-vacio>Todavía no tiene fotos de la biblioteca.</p>
+      {% if puede_imagenes %}
+      <button class="boton boton--borde" type="button" data-abrir-selector>Elegir fotos de la biblioteca</button>
+      {% else %}
+      <p class="tarjeta__ayuda">Tu cuenta no tiene acceso a la biblioteca de imágenes.</p>
+      {% endif %}
+      <p class="campo__error" id="error-imagenes" role="alert"></p>
+
+      {% if p and p.fotos_anteriores %}
+      <div class="anteriores">
+        <h3 class="anteriores__titulo">Fotos anteriores a la biblioteca</h3>
+        <p class="tarjeta__ayuda">Están en la carpeta de la tienda y se siguen mostrando después de las de la biblioteca. Se pueden quitar, pero no agregar nuevas.</p>
+        <ul class="fotos-producto fotos-producto--anteriores" role="list" data-anteriores></ul>
+      </div>
+      {% endif %}
+    </section>
+
+    {# --------------------------------------------------- Colores y stock #}
+    <section class="tarjeta" aria-labelledby="titulo-colores">
+      <h2 class="tarjeta__titulo" id="titulo-colores">Colores</h2>
+      {% if modo in ("nuevo", "variantes") %}
+      <p class="tarjeta__bajada">Cada color tiene su propio stock. Quien compra elige uno; los agotados se ven tachados.
+        {% if modo == "variantes" %}El stock de los colores que ya existen se cambia en «Stock por color».{% endif %}</p>
+      <div data-editor-colores></div>
+      <p class="tarjeta__ayuda" data-colores-total hidden></p>
+      {% elif modo == "compartido" %}
+      <div class="papelera-nota">
+        <p>Estos colores <strong>comparten el stock</strong>: quien compra elige un color, pero hay {{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }} en total para todos. Separalo para llevar el stock de cada color.</p>
+      </div>
+      <ul class="colores-producto" role="list" data-colores aria-label="Colores que comparten el stock"></ul>
+      <p class="tarjeta__ayuda">Se pueden quitar colores, pero no agregar: para sumar colores, separá el stock.</p>
+      <button class="boton boton--borde" type="button" data-abrir-separar>Separar el stock por color</button>
+      {% else %}
+      <p class="vacio">Sin colores: en la tienda no se pide elegir uno.</p>
+      <button class="boton boton--borde" type="button" data-abrir-separar>Agregar colores con su stock</button>
+      {% endif %}
+      <p class="campo__error" id="error-colores" role="alert"></p>
+    </section>
+
+    <div class="guardar">
+      <p class="formulario__error" data-error-general role="alert"></p>
+      <div class="guardar__botones">
+        {% if nuevo %}
+        <button class="boton boton--borde" type="submit" data-estado="borrador">Guardar como borrador</button>
+        <button class="boton boton--accion" type="submit" data-estado="publicado">Guardar y publicar</button>
+        {% else %}
+        <button class="boton boton--accion" type="submit">Guardar cambios</button>
+        {% endif %}
+      </div>
+    </div>
+  </form>
+
+  {% if not nuevo %}
+  <div class="ficha__lado">
+    {# ------------------------------------------------------------- Stock #}
+    {% if modo == "variantes" %}
+    <section class="tarjeta" aria-labelledby="titulo-stock">
+      <h2 class="tarjeta__titulo" id="titulo-stock">Stock por color</h2>
+      <p class="tarjeta__bajada">Se guarda aparte: si entra una venta mientras lo cambiás, te avisa en vez de pisarla.</p>
+      <form class="formulario stock-form" data-stock-colores novalidate>
+        <ul class="stock-colores" role="list">
+          {% for v in p.variantes %}
+          <li class="stock-color{% if not v.activa %} es-deshabilitada{% endif %}">
+            <label class="stock-color__nombre" for="stock-{{ v.id }}">
+              <svg class="muestra" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="{{ v.hex }}"/></svg>
+              {{ v.nombre }}{% if not v.activa %} <span class="stock-color__nota">deshabilitado, no se vende</span>{% endif %}
+            </label>
+            <input class="campo__control" id="stock-{{ v.id }}" type="number" inputmode="numeric" min="0" max="100000" step="1"
+                   value="{{ v.stock }}" data-stock-color="{{ v.id }}" aria-describedby="error-stock">
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="tarjeta__ayuda" data-stock-total>Total: {{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }}{% if p.stock_vendible != p.stock %}, se venden {{ p.stock_vendible }}{% endif %}.</p>
+        <p class="campo__error" id="error-stock" role="alert"></p>
+        <button class="boton boton--borde" type="submit">Guardar el stock</button>
+      </form>
+    </section>
+    {% else %}
+    <section class="tarjeta" aria-labelledby="titulo-stock">
+      <h2 class="tarjeta__titulo" id="titulo-stock">Stock</h2>
+      <p class="tarjeta__bajada">Se guarda aparte: si entra una venta mientras lo cambiás, te avisa en vez de pisarla.</p>
+      <form class="formulario stock-form" data-stock novalidate>
+        <div class="campo">
+          <label class="campo__etiqueta" for="stock">Unidades disponibles</label>
+          <input class="campo__control" id="stock" name="stock" type="number" inputmode="numeric" min="0" max="100000" step="1"
+                 value="{{ p.stock }}" aria-describedby="error-stock">
+          <p class="campo__error" id="error-stock" role="alert"></p>
+        </div>
+        <button class="boton boton--borde" type="submit">Guardar el stock</button>
+      </form>
+    </section>
+    {% endif %}
+
+    {# ------------------------------------------------------ Visibilidad #}
+    <section class="tarjeta" aria-labelledby="titulo-estado">
+      <h2 class="tarjeta__titulo" id="titulo-estado">En la tienda</h2>
+      {% if p.estado == "publicado" %}
+      <p class="tarjeta__bajada">Se ve en el catálogo y se puede comprar.</p>
+      <div class="acciones">
+        <button class="boton boton--borde" type="button" data-accion="ocultar">Pasar a borrador</button>
+      </div>
+      {% elif p.estado == "borrador" %}
+      <p class="tarjeta__bajada">Es un borrador: no se ve en la tienda.</p>
+      <div class="acciones">
+        <button class="boton boton--accion" type="button" data-accion="publicar">Publicar en la tienda</button>
+      </div>
+      {% else %}
+      <p class="tarjeta__bajada">{% if p.archivado_en %}Archivado el {{ p.archivado_en | fecha }}.{% else %}Está archivado.{% endif %}</p>
+      <div class="acciones">
+        <button class="boton boton--accion" type="button" data-accion="restaurar">Restaurar</button>
+      </div>
+      {% endif %}
+
+      <div class="quitar">
+        {% if not archivado %}
+        <button class="boton boton--peligro" type="button" data-archivar>Archivar</button>
+        <p class="tarjeta__ayuda">Deja de verse en la tienda, pero conserva sus datos y sus fotos. Se puede restaurar.</p>
+        {% elif puede_eliminar %}
+        <button class="boton boton--peligro" type="button" data-eliminar {% if pendientes %}disabled aria-describedby="motivo-eliminar"{% endif %}>Borrar del todo</button>
+        {% if pendientes %}<p class="acciones__bloqueo" id="motivo-eliminar">Hay {{ pendientes }} {{ "pedido" if pendientes == 1 else "pedidos" }} con este producto esperando el pago.</p>{% endif %}
+        {% endif %}
+      </div>
+      <p class="formulario__error" data-acciones-error role="alert"></p>
+    </section>
+  </div>
+  {% endif %}
+</div>
+
+{# ------------------------------------------------------- Selector de fotos #}
+{% if puede_imagenes %}
+<dialog class="dialogo dialogo--fotos" data-selector aria-labelledby="selector-titulo">
+  <div class="dialogo__cuerpo">
+    <h2 class="dialogo__titulo" id="selector-titulo">Elegir fotos</h2>
+    <form class="selector__buscar" data-selector-buscar role="search" novalidate>
+      <label class="sr" for="selector-q">Buscar en la biblioteca</label>
+      <input class="campo__control" id="selector-q" type="search" placeholder="Buscar por nombre o descripción" maxlength="60" autocomplete="off">
+      <button class="boton boton--borde" type="submit">Buscar</button>
+    </form>
+    {% if disponible %}
+    <div class="selector__subir">
+      <label class="boton boton--borde boton--chico selector__archivo">
+        Subir fotos nuevas
+        <input class="sr" type="file" multiple data-selector-archivos
+               accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif">
+      </label>
+      <span class="selector__estado" data-selector-subida role="status"></span>
+    </div>
+    {% endif %}
+    <p class="selector__ayuda" data-selector-cuenta role="status"></p>
+    <ul class="selector" role="list" data-selector-lista aria-label="Fotos de la biblioteca"></ul>
+    <p class="vacio" data-selector-vacio hidden></p>
+    <button class="boton boton--borde boton--chico" type="button" data-selector-mas hidden>Ver más fotos</button>
+    <p class="formulario__error" data-selector-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--accion" type="button" data-selector-listo>Listo</button>
+    </div>
+  </div>
+</dialog>
+{% endif %}
+
+{# ---------------------------------------------- Separar el stock por color #}
+{% if p and modo in ("simple", "compartido") %}
+<dialog class="dialogo dialogo--separar" data-separar aria-labelledby="separar-titulo">
+  <form class="dialogo__cuerpo" novalidate>
+    <h2 class="dialogo__titulo" id="separar-titulo">{{ "Separar el stock por color" if modo == "compartido" else "Agregar colores con su stock" }}</h2>
+    <p class="dialogo__texto">Hay <strong>{{ p.stock }} {{ "unidad" if p.stock == 1 else "unidades" }}</strong>. Repartilas entre los colores: la suma tiene que ser exactamente {{ p.stock }}, así no se crean ni se pierden unidades.</p>
+    {% if p.abiertos %}
+    <p class="acciones__bloqueo" data-separar-bloqueo>Hay {{ p.abiertos }} {{ "pedido abierto" if p.abiertos == 1 else "pedidos abiertos" }} con este producto (pendientes de pago, pagados o en preparación). Vas a poder separar el stock cuando se despachen, se entreguen, venzan o se cancelen.</p>
+    {% endif %}
+    <div data-editor-separar></div>
+    <p class="separar__suma" data-separar-suma role="status"></p>
+    <p class="formulario__error" data-separar-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-separar-volver>Volver</button>
+      <button class="boton boton--accion" type="submit" data-separar-confirmar {% if p.abiertos %}disabled{% endif %}>Separar el stock</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+{# ------------------------------------------------------ Confirmaciones #}
+<dialog class="dialogo" data-dialogo aria-labelledby="dialogo-titulo">
+  <form class="dialogo__cuerpo" method="dialog" novalidate>
+    <h2 class="dialogo__titulo" id="dialogo-titulo" data-dialogo-titulo></h2>
+    <p class="dialogo__texto" data-dialogo-texto></p>
+    <p class="formulario__error" data-dialogo-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-dialogo-volver>Volver</button>
+      <button class="boton boton--peligro-lleno" type="submit" data-dialogo-confirmar></button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

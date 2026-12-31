@@ -1,0 +1,39 @@
+{% set i = importes %}
+Nuevo pedido {{ numero }}
+Recibido el {{ fecha }}.
+
+CLIENTE
+Nombre: {{ nombre or "—" }}
+Correo: {{ email or "—" }}
+Teléfono: {{ telefono or "—" }}
+{% if dni %}
+DNI: {{ dni }}
+{% endif %}
+
+PRODUCTOS
+{% for it in items %}
+- {{ it.nombre }}{% if it.color %} ({{ it.color }}){% endif %} x {{ it.cantidad }} a {{ it.precio }}: {{ it.subtotal }}
+{% endfor %}
+
+Productos: {{ i.subtotal }}
+Envío: {{ i.envio }}{% if i.envio_a_cotizar %} (cotizalo y cargalo en el panel antes de cobrar){% endif %}
+
+Total: {{ i.total }}
+
+ENTREGA
+{{ entrega }}
+{% for linea in direccion %}
+{{ linea }}
+{% endfor %}
+{% if circunvalacion %}
+Quien compra declaró que el domicilio está dentro de Circunvalación: verificalo antes de confirmar.
+{% endif %}
+{% if notas %}
+
+NOTA DE QUIEN COMPRA
+{{ notas }}
+{% endif %}
+
+Ver el pedido en el panel: {{ enlace }}
+
+Si respondés este correo, le escribís directamente a quien compró.

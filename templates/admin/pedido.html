@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+{% from "_pedidos.html" import estado %}
+{% block titulo %}{{ p.numero }}{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/pedido.js"></script>{% endblock %}
+{% block contenido %}
+<p class="migas"><a href="/admin/pedidos">Volver a Pedidos</a></p>
+
+<header class="titular titular--pedido">
+  <h1 class="titular__titulo">Pedido {{ p.numero }}</h1>
+  <p class="titular__bajada">Recibido el {{ p.creado | fecha }}{% if p.origen == "checkout" %}, desde el checkout de la tienda{% elif p.origen == "carrito" %}, desde el carrito anterior{% endif %}.</p>
+</header>
+
+{# ------------------------------------------------- Estado: bloque destacado #}
+<section class="tarjeta tarjeta--estado estado-pedido" aria-labelledby="titulo-estado" data-pedido="{{ p.ref }}" data-estado="{{ p.estado }}">
+  <div class="tarjeta__cabeza">
+    <h2 class="tarjeta__titulo" id="titulo-estado">Estado</h2>
+    {{ estado(p.estado, p.estado_nombre) }}
+  </div>
+
+  <ol class="camino {% if p.fuera_del_camino %}camino--cortado{% endif %}" role="list" aria-label="Recorrido del pedido">
+    {% for paso in p.camino %}
+    <li class="camino__paso {% if paso.hecho %}hecho{% endif %} {% if paso.actual %}actual{% endif %} {% if paso.salteado %}salteado{% endif %}"
+        {% if paso.actual %}aria-current="step"{% endif %}>
+      <span class="camino__cuenta" aria-hidden="true"></span>
+      <span class="camino__nombre">{{ paso.nombre }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+
+  {% set hay_info = (p.estado == "pendiente_pago" and p.stock_estado == "reservado" and p.reserva_vence)
+                    or p.stock_estado in ("sin_reserva", "liberado") or p.atencion %}
+  <div class="estado-pedido__pie">
+    {% if hay_info %}
+    <div class="estado-pedido__info">
+      {% if p.estado == "pendiente_pago" and p.stock_estado == "reservado" and p.reserva_vence %}
+      <p class="estado-pedido__reserva">El stock está reservado hasta el {{ p.reserva_vence | fecha }} ({{ p.reserva_vence | relativo }}).</p>
+      {% elif p.stock_estado == "sin_reserva" %}
+      <p class="estado-pedido__reserva">Pedido anterior al sistema de stock: no descontó unidades y su reserva no vence.</p>
+      {% elif p.stock_estado == "liberado" %}
+      <p class="estado-pedido__reserva">Las unidades de este pedido ya volvieron al stock.</p>
+      {% endif %}
+
+      {% if p.atencion %}
+      <ul class="avisos-pedido" role="list">
+        {% for m in p.atencion %}<li class="{% if m.urgente %}es-urgente{% endif %}">{{ m.texto }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if p.acciones %}
+    <div class="acciones" data-acciones>
+      {% for a in p.acciones %}
+      <button class="boton {% if a.principal %}boton--accion{% elif a.peligro %}boton--peligro{% else %}boton--borde{% endif %}"
+              type="button" data-accion="{{ a.estado }}" data-texto-accion="{{ a.texto }}"
+              data-consecuencia="{{ a.consecuencia }}" {% if a.pide_motivo %}data-pide-motivo{% endif %}
+              {% if a.bloqueo %}disabled aria-describedby="bloqueo-{{ a.estado }}"{% endif %}>{{ a.texto }}</button>
+      {% endfor %}
+      {% for a in p.acciones if a.bloqueo %}
+      <p class="acciones__bloqueo" id="bloqueo-{{ a.estado }}">{{ a.bloqueo }}</p>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="estado-pedido__final">Este pedido está {{ p.estado_nombre | lower }}: ya no cambia de estado. Podés seguir sumando notas internas.</p>
+    {% endif %}
+  </div>
+</section>
+
+{# En escritorio: dos columnas. En el celular las tarjetas se apilan en el
+   orden de trabajo (cliente primero, historial al final): ver .pedido en panel.css #}
+<div class="pedido">
+  <div class="pedido__columna pedido__columna--principal">
+    {# ------------------------------------------------------------ Productos #}
+    <section class="tarjeta tarjeta--productos" aria-labelledby="titulo-productos">
+      <h2 class="tarjeta__titulo" id="titulo-productos">Productos</h2>
+      <ul class="items" role="list">
+        {% for it in p.productos %}
+        <li class="item">
+          <span class="item__nombre">{{ it.nombre }}</span>
+          {% if it.color %}
+          <span class="item__color">
+            {% if it.color.hex %}<svg class="muestra" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="{{ it.color.hex }}"/></svg>{% endif %}
+            {{ it.color.nombre }}
+          </span>
+          {% endif %}
+          <span class="item__cuenta">{{ it.cantidad }} × {% if it.precio is not none %}{{ it.precio | pesos }}{% else %}precio no registrado{% endif %}</span>
+          <span class="item__subtotal">{{ it.subtotal | pesos }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      <dl class="totales">
+        {% if p.subtotal is not none %}
+        <div><dt>Productos</dt><dd>{{ p.subtotal | pesos }}</dd></div>
+        <div><dt>Envío</dt><dd>
+          {% if p.entrega and p.entrega.costo_estado == "a_cotizar" %}a cotizar
+          {% elif p.costo_envio is not none %}{{ p.costo_envio | pesos if p.costo_envio else "sin costo" }}{% if p.entrega and p.entrega.costo_estado == "tarifa_fija" %} (tarifa fija){% endif %}{% if p.entrega and p.entrega.costo_aceptado is sameas false %} (falta que lo acepte){% endif %}
+          {% else %}—{% endif %}</dd></div>
+        {% endif %}
+        <div class="totales__total"><dt>Total</dt><dd>{% if p.total_pendiente %}a confirmar{% else %}{{ p.total | pesos }}{% endif %}</dd></div>
+      </dl>
+      {% if p.total_pendiente %}
+      <p class="tarjeta__ayuda">El total se confirma cuando cargues el costo de envío.</p>
+      {% endif %}
+      {% if p.total_original is not none and p.total_original != p.total %}
+      <p class="tarjeta__ayuda">Al comprar, el total era {{ p.total_original | pesos }}{% if p.total_original == p.subtotal %}: solo productos, porque el envío estaba a cotizar{% endif %}.</p>
+      {% endif %}
+      <p class="tarjeta__ayuda">Precios del momento de la compra. No se pueden cambiar desde el panel.
+        {% if not p.precios_completos %}Este pedido es anterior al registro de precios por producto: solo se guardó el total.{% endif %}</p>
+    </section>
+
+    {# -------------------------------------------------------------- Entrega #}
+    <section class="tarjeta tarjeta--entrega" aria-labelledby="titulo-entrega">
+      <h2 class="tarjeta__titulo" id="titulo-entrega">Entrega</h2>
+      {% if p.entrega %}
+      {% set d = p.entrega.direccion %}
+      <p class="dato-fuerte">{{ p.entrega.nombre }}</p>
+      {% if d %}
+      <address class="direccion">
+        {% if d.calle %}{{ d.calle }} {{ d.numero }}{% if d.piso %}, piso {{ d.piso }}{% endif %}{% if d.departamento %}, depto. {{ d.departamento }}{% endif %}<br>{% endif %}
+        {{ d.localidad }}, {{ d.provincia }} ({{ d.codigo_postal }})
+        {% if d.referencias %}<br><span class="direccion__ref">{{ d.referencias }}</span>{% endif %}
+      </address>
+      {% endif %}
+      {% if p.entrega.anterior %}
+      <p class="tarjeta__ayuda">Pedido anterior al cambio de entregas: esta modalidad ya no se ofrece en la tienda. Se muestra tal como se guardó.</p>
+      {% endif %}
+      {% if p.entrega.metodo == "andreani_sucursal" %}
+      <p class="tarjeta__ayuda">La sucursal de Andreani se elige junto con quien compra, según su código postal.</p>
+      {% endif %}
+      {% if p.entrega.dentro_circunvalacion %}
+      <p class="envio__estado envio__estado--espera">Quien compra declaró que el domicilio está dentro de Circunvalación.</p>
+      <p class="tarjeta__ayuda">Verificalo antes de confirmar. Si queda afuera, corregí el costo de envío o avisale que elija otra modalidad.</p>
+      {% elif p.entrega.metodo == "retiro" %}
+      <p class="tarjeta__ayuda">Sin costo de envío. Coordiná por correo el día, el horario y el punto de retiro.</p>
+      {% endif %}
+      {% set e = p.entrega %}
+      {% if e.costo_estado in ("a_cotizar", "cotizado", "tarifa_fija") %}
+      <div class="envio" data-envio data-costo="{{ p.costo_envio if p.costo_envio is not none else '' }}" data-subtotal="{{ p.subtotal if p.subtotal is not none else '' }}">
+        {% if e.costo_estado == "a_cotizar" %}
+        <p class="envio__estado envio__estado--falta">Costo de envío: falta cotizarlo.</p>
+        <p class="tarjeta__ayuda">Cotizalo, cargalo acá y avisale el costo a quien compra por correo: no se puede confirmar el pago hasta que lo acepte.</p>
+        {% elif e.costo_estado == "tarifa_fija" %}
+        <p class="envio__estado envio__estado--listo">Envío en moto: {{ p.costo_envio | pesos }}, tarifa fija.</p>
+        {% elif e.costo_aceptado is sameas false %}
+        <p class="envio__estado envio__estado--espera">Envío cotizado en {{ p.costo_envio | pesos }}. Falta que quien compra lo acepte.</p>
+        <p class="tarjeta__ayuda">El total a cobrar queda en {{ p.total | pesos }}. Avisale el costo y, cuando te confirme, marcalo como aceptado.</p>
+        {% else %}
+        <p class="envio__estado envio__estado--listo">Envío de {{ p.costo_envio | pesos }} aceptado por quien compra.</p>
+        {% endif %}
+
+        {% if e.cotizable %}
+        {% if e.costo_estado == "cotizado" and e.costo_aceptado is sameas false %}
+        <div class="acciones">
+          <button class="boton boton--accion" type="button" data-envio-aceptar>Quien compra aceptó el costo</button>
+          {% if e.aviso_correo %}
+          <a class="boton boton--borde" href="{{ e.aviso_correo }}">Avisar el costo por correo</a>
+          {% endif %}
+          {% if e.aviso_whatsapp %}
+          <a class="boton boton--borde" href="{{ e.aviso_whatsapp }}" target="_blank" rel="noopener">Por WhatsApp</a>
+          {% endif %}
+        </div>
+        <p class="formulario__error" data-envio-aceptar-error role="alert"></p>
+        {% endif %}
+
+        {% if e.costo_estado in ("cotizado", "tarifa_fija") %}<details class="envio__corregir"><summary>Corregir el costo de envío</summary>{% endif %}
+        <form class="formulario envio__form" data-envio-form novalidate>
+          <div class="campo">
+            <label class="campo__etiqueta" for="costo-envio">{% if e.costo_estado == "cotizado" %}Nuevo costo de envío{% else %}Costo de envío{% endif %}, en pesos</label>
+            <input class="campo__control" id="costo-envio" name="costo" type="text" inputmode="numeric" autocomplete="off"
+                   maxlength="12" aria-describedby="vista-envio error-envio" placeholder="Por ejemplo: 6500">
+            <p class="envio__vista" id="vista-envio" data-envio-vista aria-live="polite">Total con envío: se calcula al escribir el costo.</p>
+            <p class="campo__error" id="error-envio" role="alert"></p>
+          </div>
+          <p class="tarjeta__ayuda">El total pasa a ser productos ({{ p.subtotal | pesos }}) más el envío. Los precios de los productos no cambian y el cambio queda en el historial.{% if e.costo_estado in ("cotizado", "tarifa_fija") %} Si corregís el costo, quien compra tiene que volver a aceptarlo.{% endif %}</p>
+          <button class="boton boton--borde" type="submit">Guardar el costo de envío</button>
+        </form>
+        {% if e.costo_estado in ("cotizado", "tarifa_fija") %}</details>{% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
+      {% else %}
+      <p class="vacio">Pedido del carrito anterior: no guardó datos de entrega. Coordinalos con quien compra.</p>
+      {% endif %}
+    </section>
+
+    {# ------------------------------------------------------------ Historial #}
+    <section class="tarjeta tarjeta--historial" aria-labelledby="titulo-historial">
+      <h2 class="tarjeta__titulo" id="titulo-historial">Historial</h2>
+      <ol class="historial" role="list">
+        {% for h in p.historial %}
+        <li class="historial__paso historial__paso--{{ h.estado }}">
+          <span class="historial__cuenta" aria-hidden="true"></span>
+          <span class="historial__estado">{{ h.estado_nombre }}</span>
+          <span class="historial__cuando">{{ h.fecha | fecha }}{% if h.origen %}, {{ h.origen | lower }}{% endif %}{% if h.usuario %} ({{ h.usuario }}){% endif %}</span>
+          {% if h.motivo %}<span class="historial__motivo">{{ h.motivo }}</span>{% endif %}
+        </li>
+        {% else %}
+        <li class="vacio">Este pedido no tiene historial guardado.</li>
+        {% endfor %}
+      </ol>
+    </section>
+  </div>
+
+  <div class="pedido__columna pedido__columna--lateral">
+    {# -------------------------------------------------------------- Cliente #}
+    <section class="tarjeta tarjeta--cliente" aria-labelledby="titulo-cliente">
+      <h2 class="tarjeta__titulo" id="titulo-cliente">Cliente</h2>
+      <dl class="datos">
+        <div><dt>Nombre</dt><dd>{{ p.cliente.nombre or "—" }}</dd></div>
+        <div><dt>Teléfono</dt><dd>
+          {% if p.cliente.whatsapp %}<a href="{{ p.cliente.whatsapp }}" target="_blank" rel="noopener" aria-label="Escribir por WhatsApp al {{ p.cliente.telefono }}">{{ p.cliente.telefono }}</a> <span class="dato-nota">WhatsApp</span>
+          {% elif p.cliente.telefono %}{{ p.cliente.telefono }} <span class="dato-nota">No se pudo armar el enlace de WhatsApp: puede faltar el código de área.</span>
+          {% else %}—{% endif %}</dd></div>
+        <div><dt>Correo</dt><dd>{% if p.cliente.email %}<a href="{{ p.cliente.responder }}">{{ p.cliente.email }}</a>{% else %}—{% endif %}</dd></div>
+        <div><dt>DNI</dt><dd>{{ p.cliente.dni or "—" }}</dd></div>
+      </dl>
+      {% if p.cliente.responder %}
+      <div class="acciones acciones--cliente">
+        <a class="boton boton--accion" href="{{ p.cliente.responder }}">Responder por correo</a>
+        {% if p.cliente.whatsapp %}<a class="boton boton--borde" href="{{ p.cliente.whatsapp }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}
+      </div>
+      <p class="tarjeta__ayuda">Abre tu programa de correo con el destinatario y el número de pedido en el asunto. WhatsApp es opcional.</p>
+      {% endif %}
+      {% if p.nota_cliente %}
+      <div class="nota-cliente">
+        <h3 class="nota-cliente__titulo">Nota de quien compra</h3>
+        <p class="nota-cliente__texto">{{ p.nota_cliente }}</p>
+      </div>
+      {% endif %}
+    </section>
+
+    {# -------------------------------------------------------------- Correos #}
+    <section class="tarjeta tarjeta--correos" aria-labelledby="titulo-correos">
+      <h2 class="tarjeta__titulo" id="titulo-correos">Correos automáticos</h2>
+      {% if p.correos is none %}
+      <p class="vacio">Pedido anterior a los correos automáticos: no se envió ninguno. Escribile con «Responder por correo».</p>
+      {% else %}
+      <ul class="correos" role="list">
+        {% for c in p.correos %}
+        <li class="correo" data-correo="{{ c.destino }}" data-intentos="{{ c.intentos }}">
+          <p class="correo__nombre">{{ c.nombre }}</p>
+          <p class="envio__estado envio__estado--{{ c.tono }}">{{ c.texto }}</p>
+          {% if c.ultimo_intento %}
+          <p class="correo__cuando">{% if c.enviado %}Enviado el {{ c.enviado | fecha }}{% else %}Último intento: {{ c.ultimo_intento | fecha }}{% endif %}{% if c.intentos > 1 %} ({{ c.intentos }} intentos){% endif %}.</p>
+          {% endif %}
+          {% if c.puede_reenviar %}
+          <button class="boton boton--borde boton--chico" type="button" data-correo-reenviar>{{ c.boton }}</button>
+          <p class="formulario__error" data-correo-error role="alert"></p>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="tarjeta__ayuda">Los reenvíos quedan en el historial del pedido.</p>
+      {% endif %}
+    </section>
+
+    {# ------------------------------------------------------- Notas internas #}
+    <section class="tarjeta tarjeta--notas" aria-labelledby="titulo-notas">
+      <h2 class="tarjeta__titulo" id="titulo-notas">Notas internas</h2>
+      <p class="tarjeta__bajada">Solo se ven en el panel. Quedan guardadas con tu usuario y no se pueden editar ni borrar.</p>
+      <form class="formulario" data-nota novalidate>
+        <div class="campo">
+          <label class="campo__etiqueta" for="nota">Nueva nota</label>
+          <textarea class="campo__control campo__control--texto" id="nota" name="texto" rows="3" maxlength="1000"
+                    aria-describedby="error-nota" placeholder="Por ejemplo: pagó por transferencia, retira el jueves."></textarea>
+          <p class="campo__error" id="error-nota" role="alert"></p>
+        </div>
+        <button class="boton boton--borde" type="submit">Guardar nota</button>
+      </form>
+      <ul class="notas" role="list" data-notas>
+        {% for n in p.notas_internas %}
+        <li class="nota">
+          <p class="nota__texto">{{ n.texto }}</p>
+          <p class="nota__pie">{{ n.usuario }}, {{ n.fecha | fecha }}</p>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+</div>
+
+{# Confirmación de cambios de estado: muestra qué va a pasar antes de hacerlo #}
+<dialog class="dialogo" data-dialogo aria-labelledby="dialogo-titulo">
+  <form class="dialogo__cuerpo" method="dialog" data-dialogo-form novalidate>
+    <h2 class="dialogo__titulo" id="dialogo-titulo" data-dialogo-titulo></h2>
+    <p class="dialogo__texto" data-dialogo-texto></p>
+    <div class="campo">
+      <label class="campo__etiqueta" for="motivo" data-motivo-etiqueta>Comentario para el historial (opcional)</label>
+      <textarea class="campo__control campo__control--texto" id="motivo" name="motivo" rows="2" maxlength="300"
+                aria-describedby="error-motivo"></textarea>
+      <p class="campo__error" id="error-motivo" role="alert"></p>
+    </div>
+    <p class="formulario__error" data-dialogo-error role="alert"></p>
+    <div class="dialogo__botones">
+      <button class="boton boton--borde" type="button" data-dialogo-volver>Volver</button>
+      <button class="boton boton--accion" type="submit" data-dialogo-confirmar></button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

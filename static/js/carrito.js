@@ -1,5 +1,5 @@
 // Página del carrito: lista editable y resumen. La compra se termina en /checkout
-// (static/js/checkout.js); POST /pedidos/ sigue disponible para clientes anteriores.
+// (static/js/checkout.js), que confirma con POST /checkout/pedidos.
 
 import { listarProductos } from "./api.js";
 import { leerCarrito, guardarCarrito, cambiarCantidad, quitarDelCarrito, subtotal, cantidadTotal, alCambiarCarrito } from "./carrito-estado.js";
@@ -21,12 +21,20 @@ const nodos = {
 
 const ICONO_QUITAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 
-// Productos que ya no existen en la tienda (se detectan al consultar la API)
-const noDisponibles = new Set();
+// Líneas que no se pueden comprar así como están (se detectan al consultar la API).
+// Clave: producto + color. Valor: { texto, elegir } (elegir: ofrecer otro color).
+// Nunca se cambia el color por otro: la persona elige o quita la línea.
+const noDisponibles = new Map();
+const claveLinea = (i) => `${i.producto_id}|${i.variante_id || ""}|${i.color || ""}`;
+const nombreDelColor = (i) => i.variante?.nombre || (i.color ? nombreColor(i.color) : "");
+const bloqueada = (i) => noDisponibles.has(claveLinea(i));
+
 function filaItem(item, indice) {
-  const agotado = noDisponibles.has(item.producto_id);
+  const problema = noDisponibles.get(claveLinea(item));
+  const agotado = Boolean(problema);
   const tope = Number.isFinite(item.stock) && item.stock > 0 ? item.stock : Infinity;
-  const nombreLinea = `${item.nombre}${item.color ? `, ${nombreColor(item.color)}` : ""}`;
+  const colorLinea = nombreDelColor(item);
+  const nombreLinea = `${item.nombre}${colorLinea ? `, ${colorLinea}` : ""}`;
 
   const menos = el("button", { type: "button", "aria-label": `Restar una unidad de ${nombreLinea}`, disabled: item.cantidad <= 1 || agotado }, "−");
   const mas = el("button", { type: "button", "aria-label": `Sumar una unidad de ${nombreLinea}`, disabled: item.cantidad >= tope || agotado }, "+");
@@ -43,10 +51,13 @@ function filaItem(item, indice) {
       el("div", { class: "item__datos" },
         el("h3", { class: "item__nombre" }, item.nombre),
         item.color && colorValido(item.color)
-          ? el("p", { class: "item__color" }, el("span", { style: `--c:${item.color}`, "aria-hidden": "true" }), nombreColor(item.color))
+          ? el("p", { class: "item__color" }, el("span", { style: `--c:${item.color}`, "aria-hidden": "true" }), colorLinea)
           : null,
         el("p", { class: "item__unitario" }, `${formatearPrecio(item.precio)} c/u`),
-        agotado ? el("p", { class: "item__alerta" }, "Este producto ya no está disponible. Quitalo para poder seguir con la compra.") : null,
+        agotado ? el("p", { class: "item__alerta" }, problema.texto) : null,
+        agotado && problema.elegir
+          ? el("p", { class: "item__elegir" }, el("a", { href: `/productos-tienda?producto=${encodeURIComponent(item.producto_id)}` }, "Elegir otro color"))
+          : null,
       ),
       el("div", { class: "item__acciones" },
         el("div", { class: "cantidad", role: "group", "aria-label": `Cantidad de ${nombreLinea}` },
@@ -78,10 +89,10 @@ function pintar() {
   if (vacio) return;
 
   nodos.lista.replaceChildren(...carrito.map(filaItem));
-  const total = subtotal(carrito.filter((i) => !noDisponibles.has(i.producto_id)));
+  const total = subtotal(carrito.filter((i) => !bloqueada(i)));
   nodos.subtotal.textContent = formatearPrecio(total);
   nodos.total.textContent = formatearPrecio(total);
-  const bloqueado = carrito.some((i) => noDisponibles.has(i.producto_id));
+  const bloqueado = carrito.some(bloqueada);
   nodos.continuar.setAttribute("aria-disabled", String(bloqueado));
   if (!bloqueado) nodos.errorEnvio.textContent = "";
 }
@@ -96,33 +107,74 @@ async function sincronizar({ refrescar = false } = {}) {
     return;
   }
   const porId = new Map(productos.map((p) => [p._id, p]));
-  const carrito = leerCarrito();
+  let carrito = leerCarrito();
   const cambios = [];
   noDisponibles.clear();
+  const marcar = (item, texto, elegir = false) => noDisponibles.set(claveLinea(item), { texto, elegir });
   carrito.forEach((item) => {
     const p = porId.get(item.producto_id);
-    if (!p) { noDisponibles.add(item.producto_id); return; }
+    if (!p) { marcar(item, "Este producto ya no está disponible. Quitalo para poder seguir con la compra."); return; }
     const precio = Number(p.precio);
     if (precio !== item.precio) cambios.push(`cambió el precio de ${p.nombre}`);
     item.precio = precio;
     item.nombre = p.nombre;
     item.foto = p.fotos?.[0] || null;
-    item.stock = Number(p.stock) || 0;
-    if (item.stock <= 0) noDisponibles.add(item.producto_id);
-    else if (item.cantidad > item.stock) {
-      item.cantidad = item.stock;
-      cambios.push(`ajustamos ${p.nombre} al stock disponible (${item.stock})`);
+
+    const variantes = Array.isArray(p.variantes) ? p.variantes : [];
+    let stock;
+    if (variantes.length) {
+      let v = item.variante_id ? variantes.find((x) => x.id === item.variante_id) : null;
+      if (!item.variante_id && item.color) {
+        // Carrito anterior a los colores con stock: sólo si el código es de un único color
+        const iguales = variantes.filter((x) => x.hex === String(item.color).trim().toLowerCase());
+        if (iguales.length === 1) v = iguales[0];
+      }
+      if (!v) {
+        item.stock = 0;
+        marcar(item, item.variante_id || item.color
+          ? `El color ${nombreDelColor(item) || "elegido"} ya no está disponible. Elegí otro color o quitalo.`
+          : "Elegí un color para esta pieza o quitala.", true);
+        return;
+      }
+      item.variante_id = v.id;
+      item.variante = { nombre: v.nombre, hex: v.hex };
+      item.color = v.hex;
+      stock = Number(v.stock) || 0;
+    } else {
+      if (item.variante_id) {
+        item.stock = 0;
+        marcar(item, "Esta pieza cambió sus opciones de color. Elegila de nuevo o quitala.", true);
+        return;
+      }
+      stock = Number(p.stock) || 0;
+    }
+    item.stock = stock;
+    if (stock <= 0) {
+      marcar(item, variantes.length
+        ? `El color ${nombreDelColor(item)} se quedó sin stock. Elegí otro color o quitalo.`
+        : "Este producto se quedó sin stock. Quitalo para poder seguir con la compra.", variantes.length > 0);
+    } else if (item.cantidad > stock) {
+      item.cantidad = stock;
+      cambios.push(`ajustamos ${p.nombre}${item.variante ? ` (${item.variante.nombre})` : ""} al stock disponible (${stock})`);
     }
   });
+  // Dos líneas que resultaron ser el mismo color se juntan (sin pasar el stock)
+  const unidas = [];
+  for (const item of carrito) {
+    const igual = item.variante_id && unidas.find((u) => u.producto_id === item.producto_id && u.variante_id === item.variante_id);
+    if (igual) igual.cantidad = Math.min(igual.cantidad + item.cantidad, igual.stock || Infinity);
+    else unidas.push(item);
+  }
+  carrito = unidas;
   nodos.avisoLista.textContent = cambios.length ? `Actualizamos tu carrito: ${cambios.join("; ")}.` : "";
   guardarCarrito(carrito);
 }
 
 // Con productos que ya no se pueden comprar, no se avanza al checkout
 nodos.continuar.addEventListener("click", (e) => {
-  if (leerCarrito().some((i) => noDisponibles.has(i.producto_id))) {
+  if (leerCarrito().some(bloqueada)) {
     e.preventDefault();
-    nodos.errorEnvio.textContent = "Quitá los productos que ya no están disponibles para seguir con la compra.";
+    nodos.errorEnvio.textContent = "Revisá las piezas marcadas: elegí otro color o quitalas para seguir con la compra.";
   }
 });
 

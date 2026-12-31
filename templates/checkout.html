@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% import "contenido/marca.html" as marca %}
 {% import "partials/macros.html" as m %}
 
 {% block titulo %}Finalizar compra · Arzú{% endblock %}
@@ -43,7 +42,7 @@
     <form class="pago__form" data-form novalidate>
       <fieldset class="paso">
         <legend class="paso__titulo"><span class="paso__num" aria-hidden="true">1</span>Tus datos</legend>
-        <p class="paso__bajada">Los necesitamos para contactarte por tu pedido y preparar la entrega.</p>
+        <p class="paso__bajada">Te escribimos por correo para coordinar el pago y la entrega.</p>
         <div class="paso__grilla">
           <div class="dato dato--ancho">
             <label for="nombre">Nombre y apellido</label>
@@ -56,13 +55,13 @@
             <p class="dato__error" id="email-error"></p>
           </div>
           <div class="dato">
-            <label for="telefono">Teléfono o WhatsApp</label>
+            <label for="telefono">Teléfono</label>
             <input id="telefono" name="telefono" type="tel" inputmode="tel" autocomplete="tel" required maxlength="30" placeholder="351 234 5678" aria-describedby="telefono-error">
             <p class="dato__error" id="telefono-error"></p>
           </div>
           <div class="dato">
-            <label for="dni">DNI</label>
-            <input id="dni" name="dni" inputmode="numeric" autocomplete="off" required maxlength="12" placeholder="Sin puntos" aria-describedby="dni-error">
+            <label for="dni">DNI <span class="dato__opcional">(opcional)</span></label>
+            <input id="dni" name="dni" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="Sin puntos" aria-describedby="dni-error">
             <p class="dato__error" id="dni-error"></p>
           </div>
         </div>
@@ -72,19 +71,11 @@
         <legend class="paso__titulo"><span class="paso__num" aria-hidden="true">2</span>Entrega</legend>
         <div class="metodos" data-metodos>
           <label class="metodo">
-            <input type="radio" name="metodo" value="andreani_domicilio" required>
+            <input type="radio" name="metodo" value="moto" required>
             <span class="metodo__caja">
-              <span class="metodo__nombre">Andreani a domicilio</span>
-              <span class="metodo__texto">Te lo llevan a tu casa, en cualquier lugar del país.</span>
-              <span class="metodo__costo">Costo a confirmar</span>
-            </span>
-          </label>
-          <label class="metodo">
-            <input type="radio" name="metodo" value="andreani_sucursal">
-            <span class="metodo__caja">
-              <span class="metodo__nombre">Andreani a sucursal</span>
-              <span class="metodo__texto">Lo retirás en una sucursal cerca tuyo.</span>
-              <span class="metodo__costo">Costo a confirmar</span>
+              <span class="metodo__nombre">Moto en Córdoba capital</span>
+              <span class="metodo__texto">Dentro de Circunvalación, a tu domicilio.</span>
+              {% if costo_moto %}<span class="metodo__costo">{{ costo_moto }}</span>{% else %}<span class="metodo__costo">A cotizar</span>{% endif %}
             </span>
           </label>
           <label class="metodo">
@@ -95,10 +86,18 @@
               <span class="metodo__costo metodo__costo--gratis">Sin costo</span>
             </span>
           </label>
+          <label class="metodo">
+            <input type="radio" name="metodo" value="otra_localidad">
+            <span class="metodo__caja">
+              <span class="metodo__nombre">Otra localidad o provincia</span>
+              <span class="metodo__texto">Te enviamos el pedido a cualquier lugar del país.</span>
+              <span class="metodo__costo">A cotizar</span>
+            </span>
+          </label>
         </div>
         <p class="dato__error" id="metodo-error" data-error-metodo></p>
 
-        {# Zona: domicilio y sucursal #}
+        {# Zona: solo otra localidad o provincia #}
         <div class="entrega" data-zona hidden>
           <div class="paso__grilla">
             <div class="dato">
@@ -122,7 +121,7 @@
           </div>
         </div>
 
-        {# Sólo domicilio #}
+        {# Dirección: moto y otra localidad #}
         <div class="entrega" data-domicilio hidden>
           <div class="paso__grilla paso__grilla--calle">
             <div class="dato dato--calle">
@@ -145,28 +144,27 @@
             </div>
             <div class="dato dato--ancho">
               <label for="referencias">Indicaciones para el envío <span class="dato__opcional">(opcional)</span></label>
-              <input id="referencias" name="referencias" maxlength="200" placeholder="Entre calles, timbre, horario en que hay alguien">
+              <input id="referencias" name="referencias" maxlength="200" placeholder="Barrio, entre calles, timbre, horario en que hay alguien">
             </div>
           </div>
         </div>
 
-        {# Sólo sucursal: la lista real de Andreani se conecta en la etapa 3 #}
-        <div class="entrega aviso-entrega" data-sucursal hidden>
-          <p class="aviso-entrega__titulo">Sucursal de Andreani</p>
-          <p data-sucursal-texto>Escribí tu código postal para buscar las sucursales cercanas.</p>
-          <div class="dato" data-sucursal-elegir hidden>
-            <label for="sucursal">Elegí la sucursal</label>
-            <select id="sucursal" name="sucursal"></select>
-          </div>
+        {# Solo moto: quien compra declara que está dentro de Circunvalación #}
+        <div class="entrega" data-circunvalacion hidden>
+          <label class="declaracion" for="dentro_circunvalacion">
+            <input type="checkbox" id="dentro_circunvalacion" name="dentro_circunvalacion" aria-describedby="dentro_circunvalacion-error">
+            <span>Mi domicilio está dentro de Circunvalación, en Córdoba capital.</span>
+          </label>
+          <p class="dato__error" id="dentro_circunvalacion-error"></p>
         </div>
 
-        {# Sólo retiro #}
+        {# Solo retiro #}
         <div class="entrega aviso-entrega aviso-entrega--verde" data-retiro hidden>
           <p class="aviso-entrega__titulo">Retiro coordinado en Nueva Córdoba</p>
-          <p>No tiene costo de envío. Después de confirmar te escribimos para acordar el día, el horario y el punto exacto de retiro.</p>
+          <p>No tiene costo de envío. Después de confirmar te escribimos por correo para acordar el día, el horario y el punto exacto de retiro.</p>
         </div>
 
-        <p class="aviso-costo" data-aviso-costo hidden>El costo de envío por Andreani todavía no se calcula en la tienda: te lo confirmamos antes del pago, junto con el total final.</p>
+        <p class="aviso-costo" data-aviso-costo hidden>El costo de envío todavía no está definido: te lo confirmamos por correo antes del pago, junto con el total.</p>
       </fieldset>
 
       <fieldset class="paso">
@@ -184,7 +182,7 @@
             <span class="resumen__cargando" aria-hidden="true"></span>
             <span data-confirmar-texto>Confirmar pedido</span>
           </button>
-          <p class="confirmar__nota">Todavía no cobramos en la tienda. Al confirmar reservamos tus piezas por {{ reserva_texto }} y te contactamos para coordinar el pago ({{ marca.pagos | join(", ") | lower }}).</p>
+          <p class="confirmar__nota">Todavía no cobramos en la tienda. Al confirmar reservamos tus piezas por {{ reserva_texto }} y te escribimos por correo con los datos para pagar. No hagas ningún pago hasta recibir ese correo.</p>
         </div>
       </fieldset>
     </form>
@@ -205,7 +203,7 @@
     <div class="carrito__listo-sello" aria-hidden="true">
       <svg viewBox="0 0 60 60"><path d="M16 31l9 9 19-20" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></svg>
     </div>
-    <h2>¡Pedido confirmado!</h2>
+    <h2>¡Recibimos tu pedido!</h2>
     <p class="carrito__listo-codigo">Número de pedido: <strong data-listo-codigo></strong></p>
     <p data-listo-texto></p>
     <ul class="pago__listo-pasos" role="list" data-listo-pasos></ul>

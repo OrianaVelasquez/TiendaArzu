@@ -8,6 +8,9 @@ Uso, desde la carpeta del proyecto:
 La contraseña se escribe por teclado sin mostrarse (getpass), se pide dos
 veces y se guarda solamente su hash (argon2). Nunca se imprime ni se escribe
 en ningún archivo.
+
+Antes de hacer nada muestra la base de datos de destino (MONGODB_DB) y, si es
+la real (mi_tienda), pide escribir su nombre para confirmar.
 """
 
 import asyncio
@@ -18,7 +21,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import config  # noqa: E402
 from database import db  # noqa: E402
+from herramientas.destino import confirmar_destino  # noqa: E402
 from security import hashear, verificar  # noqa: E402
 
 MINIMO = 12
@@ -57,7 +62,7 @@ async def cambiar_password() -> None:
         {"_id": usuario["_id"]},
         {"$set": {"password": hashear(nueva), "password_cambiada": datetime.now(timezone.utc)}},
     )
-    print("Listo: contraseña actualizada. Las sesiones abiertas vencen solas en menos de 60 minutos.")
+    print("Listo: contraseña actualizada. Las sesiones del panel se cerraron; los tokens de /docs vencen solos en menos de 60 minutos.")
 
 
 async def crear() -> None:
@@ -73,13 +78,30 @@ async def crear() -> None:
         "username": username,
         "password": hashear(nueva),
         "password_cambiada": datetime.now(timezone.utc),
+        "rol": "duena",
+        "activo": True,
+        "tienda_id": config.TIENDA_ID,
     })
     print("Listo: usuario creado.")
 
 
+ACCIONES = {
+    "cambiar-password": (cambiar_password, "cambiar la contraseña de un usuario del panel"),
+    "crear": (crear, "crear un usuario administrador (rol dueña)"),
+}
+
+
+def ejecutar(accion: str, *, entrada=None, salida=None) -> int:
+    """Confirma el destino y recién entonces ejecuta la acción. Devuelve el código de salida."""
+    funcion, descripcion = ACCIONES[accion]
+    if not confirmar_destino(db.name, descripcion, entrada=entrada, salida=salida):
+        return 1
+    asyncio.run(funcion())
+    return 0
+
+
 if __name__ == "__main__":
-    acciones = {"cambiar-password": cambiar_password, "crear": crear}
-    if len(sys.argv) != 2 or sys.argv[1] not in acciones:
+    if len(sys.argv) != 2 or sys.argv[1] not in ACCIONES:
         print(__doc__)
         sys.exit(1)
-    asyncio.run(acciones[sys.argv[1]]())
+    sys.exit(ejecutar(sys.argv[1]))

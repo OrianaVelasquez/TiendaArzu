@@ -1,6 +1,6 @@
 {# Ficha de producto (dialog). Se completa desde static/js/detalle.js.
-   La incluyen el catálogo (productos.html) y el inicio (index.html). #}
-{% import "contenido/marca.html" as marca %}
+   La incluyen el catálogo (productos.html) y el inicio (index.html).
+   Envíos, pagos y WhatsApp: `sitio` (se editan en el panel, Contacto y Marca). #}
 <dialog class="detalle" data-detalle aria-labelledby="detalle-nombre">
   <div class="detalle__hoja">
     <button class="detalle__cerrar" type="button" data-cerrar-detalle aria-label="Cerrar">
@@ -15,9 +15,11 @@
       <h2 id="detalle-nombre" class="detalle__nombre" data-d-nombre></h2>
       <p class="detalle__precio precio" data-d-precio></p>
       <p class="detalle__stock estado" data-d-stock></p>
+      <p class="detalle__descripcion" data-d-descripcion hidden></p>
       <fieldset class="detalle__colores" data-d-colores-caja>
         <legend>Color: <strong data-d-color-nombre>elegí uno</strong></legend>
         <div class="colores-selector" data-d-colores></div>
+        <p class="detalle__agotados" data-d-agotados hidden></p>
       </fieldset>
       <div class="detalle__comprar">
         <div class="cantidad" data-d-cantidad>
@@ -32,14 +34,14 @@
       </div>
       <p class="detalle__mensaje" data-d-mensaje role="alert"></p>
       <ul class="detalle__datos" role="list">
-        <li><strong>Envíos:</strong> {{ marca.envios | join(", ") }}.</li>
-        <li><strong>Pagos:</strong> {{ marca.pagos | join(", ") | lower | capitalize }}.</li>
+        <li><strong>Envíos:</strong> {{ sitio.envios | join(", ") }}.</li>
+        <li><strong>Pagos:</strong> {{ sitio.pagos | join(", ") | lower | capitalize }}.</li>
         <li>¿Dudas sobre esta pieza? <a href="/contacto">Escribinos</a>.</li>
       </ul>
-      {# Sólo aparece si hay un número cargado en contenido/marca.html (`whatsapp`).
+      {# Sólo aparece si hay un número cargado en el panel (Marca → WhatsApp).
          detalle.js completa el mensaje con el nombre de la pieza. #}
-      {% if marca.whatsapp %}
-      <a class="boton boton--chico detalle__consulta" data-consulta-whatsapp data-numero="{{ marca.whatsapp }}" href="https://wa.me/{{ marca.whatsapp }}" target="_blank" rel="noopener">Consultar por WhatsApp</a>
+      {% if sitio.whatsapp %}
+      <a class="boton boton--chico detalle__consulta" data-consulta-whatsapp data-numero="{{ sitio.whatsapp }}" href="https://wa.me/{{ sitio.whatsapp }}" target="_blank" rel="noopener">Consultar por WhatsApp</a>
       {% endif %}
     </div>
   </div>

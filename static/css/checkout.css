@@ -176,6 +176,24 @@
 }
 .aviso-entrega--verde { background: var(--verde-claro); color: var(--verde-tinta); }
 .aviso-entrega__titulo { font-weight: 700; font-size: var(--t-base); }
+/* Moto: quien compra declara que está dentro de Circunvalación */
+.declaracion {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--e-3);
+  font-size: var(--t-sm);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.declaracion input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0.1rem 0 0;
+  accent-color: var(--verde-hondo);
+}
+.declaracion input:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+.declaracion input[aria-invalid="true"] { outline: 2px solid var(--rosa-hondo); outline-offset: 2px; }
 .aviso-costo {
   padding-left: var(--e-4);
   border-left: 3px solid var(--miel);

@@ -1,0 +1,87 @@
+# Blueprint de Render para TiendaArzú (plan gratuito). Ver docs/despliegue.md.
+#
+# - Ningún valor secreto vive en este archivo. Las variables con `sync: false`
+#   se cargan a mano en el panel de Render: Render las pide solo al crear el
+#   Blueprint y después ignora esas entradas (los valores cargados se conservan).
+# - Las variables con `value:` las fija este archivo: cambiarlas es un commit
+#   revisado, no un clic en el panel.
+# - La versión de Python sale de .python-version.
+services:
+  - type: web
+    name: tiendaarzu
+    runtime: python
+    plan: free
+    # Sin despliegues automáticos: cada despliegue se hace a mano desde Render.
+    autoDeployTrigger: "off"
+    buildCommand: pip install -r requirements.txt
+    # --proxy-headers: toma la IP real de quien visita y el esquema https de
+    # las cabeceras X-Forwarded-*, pero SOLO si la conexión viene de una
+    # dirección de FORWARDED_ALLOW_IPS (abajo). Nunca --forwarded-allow-ips="*".
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    envVars:
+      # --- Proxy de Render -------------------------------------------------
+      # Redes configuradas como confiables: direcciones locales y privadas. Render
+      # no documenta oficialmente desde qué direcciones se conecta su proxy, así
+      # que la compatibilidad se verifica en el primer despliegue
+      # (docs/despliegue.md). uvicorn solo lee las cabeceras si la conexión viene
+      # de una de estas redes; en ese caso recorre X-Forwarded-For de derecha a
+      # izquierda y se queda con la primera dirección que NO está en la lista: lo
+      # que el visitante escriba a la izquierda de la cabecera se ignora.
+      - key: FORWARDED_ALLOW_IPS
+        value: "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+
+      # --- Base de datos -----------------------------------------------------
+      - key: MONGODB_URL
+        sync: false
+      # Primer despliegue: base de staging, separada de la real. Pasar a la
+      # base real es un cambio deliberado de este archivo (docs/despliegue.md).
+      - key: MONGODB_DB
+        value: arzu_staging
+
+      # --- Clave del servidor ------------------------------------------------
+      # Firma los tokens de la API (/auth/login) y la huella de IP del límite de
+      # pedidos. Las sesiones del panel no la usan.
+      # Clave nueva, larga y distinta de la de desarrollo.
+      - key: SECRET_KEY
+        sync: false
+
+      # --- Tienda ---------------------------------------------------------------
+      # Dirección pública (por ejemplo https://tiendaarzu.onrender.com)
+      - key: SITIO_URL
+        sync: false
+      # Costo fijo de la moto en pesos enteros; vacío = "a cotizar"
+      - key: COSTO_ENVIO_MOTO
+        sync: false
+
+      # --- Correo (Gmail API). Vacías: el correo queda "sin configurar" --------
+      # Sin CORREO_MODO, en producción se usa Gmail solo si están las cuatro
+      # credenciales (GMAIL_* y CORREO_REMITENTE). Ver docs/correo.md.
+      - key: CORREO_MODO
+        sync: false
+      - key: CORREO_REMITENTE
+        sync: false
+      - key: CORREO_NOMBRE
+        sync: false
+      - key: CORREO_TIENDA
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
+
+      # --- Fotos del panel (Cloudflare R2). Vacías: no se pueden subir fotos ---
+      # Ver docs/imagenes.md. ALMACENAMIENTO no se define: en Render vale r2.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_BUCKET_PRIVADO
+        sync: false
+      - key: MEDIA_BASE_URL
+        sync: false

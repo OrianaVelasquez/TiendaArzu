@@ -175,6 +175,20 @@ ul[role="list"], ol[role="list"] { list-style: none; margin: 0; padding: 0; }
 }
 .saltar-contenido:focus { transform: none; }
 
+/* Vista previa de la portada (solo desde el panel): una franja fija y clara */
+.vista-previa {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  margin: 0;
+  padding: 0.6rem 1rem;
+  background: var(--cacao-hondo);
+  color: var(--crema);
+  font-size: var(--t-sm);
+  text-align: center;
+}
+.vista-previa a { color: var(--verde-menta); font-weight: 600; }
+
 .nota-mano {
   font-family: var(--f-mano);
   font-size: var(--t-md);

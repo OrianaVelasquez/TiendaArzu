@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% import "contenido/marca.html" as marca %}
 {% import "partials/macros.html" as m %}
 
 {% block titulo %}La colección · Arzú{% endblock %}
@@ -17,7 +16,7 @@
     <figure class="catalogo__sello" aria-hidden="true">
       {{ m.foto("aros-tejidos-celestes", "", tamanos="180px") }}
     </figure>
-    <p class="catalogo__bajada">Todo lo que está en la vitrina de Arzú. Filtrá por categoría, buscá un color o tocá una pieza para ver el detalle.</p>
+    <p class="catalogo__bajada" data-bajada>Todo lo que está en la vitrina de Arzú. Filtrá por categoría, buscá un color o tocá una pieza para ver el detalle.</p>
   </header>
 
   <div class="catalogo__barra" data-barra>
