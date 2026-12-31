@@ -888,8 +888,18 @@ async def probar_cache_y_consultas():
         comprobar("caché: descartar el borrador no cambia la tienda",
                   "Bajada solo en borrador." in (await tienda.get("/")).text, r.status_code)
 
-        nosotros = await db.contenido.find_one({"_id": contenido._id("nosotros")})
-        fid = str(nosotros["datos"]["foto"]["medio_id"])
+        # Estado propio: una foto nueva en Nosotros, guardada desde el panel. No se usa la
+        # foto que dejó la carrera de arriba: según quién gane, queda o no queda en la sección.
+        r = await panel.post("/admin/api/medios", headers=h, content=foto((10, 90, 210)))
+        comprobar("caché: sube una foto nueva para Nosotros", r.status_code == 201, r.text[:200])
+        fid = r.json()["medio"]["id"]
+        await tienda.get("/nosotros")
+        estado = await contenido.para_panel("nosotros")
+        r = await panel.post("/admin/api/contenido/nosotros", headers=h,
+                             json={**estado["datos"], "foto": fid, "version": estado["version"]})
+        subida = await db.medios.find_one({"_id": ObjectId(fid)})
+        comprobar("caché: guardar Nosotros con esa foto se ve enseguida en la tienda",
+                  r.status_code == 200 and medios.url(subida, 640) in (await tienda.get("/nosotros")).text, r.text[:200])
         await tienda.get("/nosotros")
         r = await panel.post(f"/admin/api/medios/{fid}/alt", headers=h, json={"alt": "Taller con hilos de colores"})
         comprobar("caché: cambiar el texto alternativo de una foto en uso se ve enseguida",

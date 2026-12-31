@@ -1,4 +1,4 @@
-"""API de productos (/productos): la que lee la tienda y la que se usa desde /docs.
+"""API de productos (/productos): la que lee la tienda y la que se usa desde /docs (solo en desarrollo).
 
 Lectura (pública): solo productos publicados, con los campos que necesita la
 tienda. `fotos` llega armada desde la biblioteca de imágenes.

@@ -5,7 +5,7 @@ from security import crear_token, vencimiento_token
 from servicios import acceso, auditoria
 
 # ---------------------------- Busca el usuario en Mongo --------------------
-# Login con token (lo usa /docs). Comparte con el panel el límite de intentos
+# Login con token (lo usa /docs, que solo existe en desarrollo). Comparte con el panel el límite de intentos
 # y el registro de actividad: así no sirve para probar contraseñas sin freno.
 router = APIRouter(prefix="/auth", tags=["auth"])
 
