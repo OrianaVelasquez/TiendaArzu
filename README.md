@@ -140,6 +140,10 @@ Suites: `probar_pedidos`, `probar_checkout`, `probar_seguridad`, `probar_panel_a
   base separada de la real (`arzu_staging`). La configuración está en `render.yaml`.
 - **Versión publicada:** la de `main`. `despliegue/render-free` se adelanta hasta `main` solo
   agregando commits, y cada despliegue se lanza a mano desde Render.
+- **Pruebas en staging (31/12/2026):** ingreso y cierre de sesión del panel, compras de prueba,
+  gestión de pedidos, publicación de Nosotros, registro de ingresos fallidos y avisos de Gmail y R2
+  sin conectar funcionan. Falta confirmar que la IP registrada sea la real de quien visita (hay un
+  proxy de Cloudflare delante de Render). Detalle en [docs/despliegue.md](docs/despliegue.md).
 - **Limitaciones del plan gratuito:** el disco se borra en cada despliegue (por eso las fotos de
   producción van a R2 y el correo no se simula), el servicio se duerme tras 15 minutos sin visitas
   y no hay consola para correr comandos.

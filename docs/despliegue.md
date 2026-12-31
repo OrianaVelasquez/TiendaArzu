@@ -265,11 +265,15 @@ una de ellas.
 
 ### Resultado del 31/12/2026 (versión `cb48864`)
 
-Hecho en el panel de staging:
+Pruebas manuales en el panel y la tienda de staging, todas satisfactorias:
 
 - Ingreso al panel con la cuenta de staging.
-- Compras de prueba desde la tienda: crean el pedido.
-- Gestión de los pedidos de prueba desde el panel: funciona.
+- Compras de prueba desde la tienda y gestión completa de esos pedidos desde el panel.
+- Publicación de cambios en Nosotros: el cambio se ve en la tienda.
+- Cierre de sesión, nuevo ingreso y cookie del panel que se mantiene al navegar.
+- Los ingresos fallidos quedan registrados en la actividad del panel.
+- La subida de fotos está bloqueada, con el aviso de que falta conectar R2.
+- El correo de los pedidos figura como no conectado; no se envió ningún correo.
 
 Comprobado desde afuera (sin sesión):
 
@@ -279,15 +283,17 @@ Comprobado desde afuera (sin sesión):
 - `/docs`, `/redoc` y `/openapi.json` responden 404, `GET /pedidos/` 401 y `POST /pedidos/` 410.
 - Las cinco cabeceras de seguridad están presentes.
 - Las respuestas llegan con `Server: cloudflare`: hay un proxy de Cloudflare delante del de
-  Render. Por eso la verificación de la IP (punto 4) es importante (ver «Proxy de Render»).
+  Render.
 
 Pendientes:
 
-- La IP de un ingreso fallido en la actividad del panel (punto 4).
-- La cookie del panel (punto 6).
-- Que el correo de un pedido de prueba quede «sin configurar» (punto 3).
-- Que el panel no deje subir fotos y explique por qué (punto 5).
-- La publicación de contenido (punto 9).
+- **IP de quien visita.** Que el ingreso fallido quede registrado no confirma que la IP anotada
+  sea la real: con Cloudflare delante de Render puede ser la de un proxy. Falta compararla con la
+  IP pública propia, como indica «Proxy de Render» (punto 4), y no cambiar `FORWARDED_ALLOW_IPS`
+  sin confirmar con Render qué rangos usa.
+- **Gmail y R2** siguen sin conectar (ver «Gmail» y «Fotos y R2»).
+
+Staging sigue usando `arzu_staging`; la base real `mi_tienda` no se usa ni se modifica.
 
 ## Paso a la base real
 
