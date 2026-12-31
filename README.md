@@ -1,7 +1,7 @@
 # TiendaArzú
 
-Tienda en línea de accesorios hechos a mano: aros, pulseras, collares, anillos, tobilleras y
-gargantillas. Incluye la tienda pública, un panel de administración propio y una API pequeña, sin
+Tienda en línea de accesorios hechos a mano: aros, pulseras, collares, anillos y tobilleras.
+Incluye la tienda pública, un panel de administración propio y una API pequeña, sin
 plataformas de e-commerce de terceros.
 
 > **Estado:** en desarrollo. Hay un entorno de prueba (staging) publicado en Render, con la
@@ -51,9 +51,11 @@ plataformas de e-commerce de terceros.
 
 ## Stack
 
-- **Python 3.15** con **FastAPI** y **Uvicorn**.
-- **MongoDB Atlas** con el cliente asíncrono de **pymongo**.
-- Plantillas **Jinja**; JavaScript y CSS sin frameworks.
+- **Frontend:** HTML con plantillas **Jinja**, CSS y JavaScript puro, sin frameworks frontend
+  (ni librerías de interfaz como React, Vue o Angular).
+- **Backend:** **Python 3.15** con **FastAPI**.
+- **Servidor:** **Uvicorn**.
+- **Base de datos:** **MongoDB Atlas** con el cliente asíncrono de **pymongo**.
 - **Pillow** (y `pillow-heif`) para procesar fotos, **argon2** para contraseñas y **JWT** para la API.
 - Dependencias con **uv** (`pyproject.toml` y `uv.lock`); `requirements.txt` se genera desde el lock.
 - Despliegue en **Render** (plan gratuito).
