@@ -54,3 +54,8 @@ media_local/
 
 # Correos simulados en desarrollo (contienen datos de pedidos de prueba)
 correo_local/
+
+# Herramientas locales de Claude y sus skills (se usan en la computadora, no van al repositorio)
+.agents/
+.claude/
+skills-lock.json
