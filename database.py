@@ -1,5 +1,6 @@
 # database.py
 import os #permite interactuar con el so y acceder a las variables de entorno
+from urllib.parse import parse_qs, urlsplit
 from dotenv import load_dotenv #lee un archivo .env y carga las variables que encuentre allí para que python puede utilizarlas
 #ej: podria tener la url de mongo en .env y no lo pongo directamente en este archivo
 from pymongo import AsyncMongoClient
@@ -30,8 +31,33 @@ def nombre_base(entorno=os.environ) -> str:
     return nombre
 
 
+# Cuánto se espera a MongoDB antes de darse por vencido. El valor de fábrica de
+# pymongo es 30 s: con Atlas caído, cada página tardaba eso en mostrar el
+# contenido por defecto. Una conexión nueva a Atlas tarda alrededor de 1 s y los
+# cambios de servidor por mantenimiento 1-2 s, así que 5 s alcanzan sin cortar
+# antes de tiempo. Se puede cambiar con MONGODB_ESPERA_MS (opcional). Si la URL
+# ya trae serverSelectionTimeoutMS o connectTimeoutMS, manda la URL.
+ESPERA_POR_DEFECTO_MS = 5000
+
+
+def opciones_cliente(url: str, entorno=os.environ) -> dict:
+    texto = (entorno.get("MONGODB_ESPERA_MS") or "").strip()
+    try:
+        espera = int(texto) if texto else ESPERA_POR_DEFECTO_MS
+    except ValueError:
+        raise ValueError(f"MONGODB_ESPERA_MS tiene que ser un número de milisegundos (por ejemplo 5000), no {texto!r}.")
+    if not 1000 <= espera <= 60000:
+        raise ValueError("MONGODB_ESPERA_MS tiene que estar entre 1000 y 60000 milisegundos.")
+    en_url = {clave.lower() for clave in parse_qs(urlsplit(url).query)}
+    opciones = {"tz_aware": True}
+    for nombre in ("serverSelectionTimeoutMS", "connectTimeoutMS"):
+        if nombre.lower() not in en_url:
+            opciones[nombre] = espera
+    return opciones
+
+
 NOMBRE_BASE = nombre_base()   # antes de conectarse: sin nombre, no se crea ni el cliente
-client = AsyncMongoClient(os.environ["MONGODB_URL"], tz_aware=True)  # el link que te da Atlas
+client = AsyncMongoClient(os.environ["MONGODB_URL"], **opciones_cliente(os.environ["MONGODB_URL"]))  # el link que te da Atlas
 # tz_aware=True: las fechas se leen con zona horaria (UTC), igual que se guardan
 #client: nombre var donde estará cliente
 #asyncMongoClient: crea al cliente q se comunicara con Mongo

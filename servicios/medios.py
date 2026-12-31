@@ -141,6 +141,17 @@ def url(medio: dict, ancho: int = 640) -> str | None:
 # ---------------------------------------------------------------------------
 # Índices y límite de subidas
 # ---------------------------------------------------------------------------
+# Cuántas veces cambió en este proceso una foto ya subida (versión, texto
+# alternativo o estado). servicios/contenido lo mira para saber que el contenido
+# que tiene guardado en caché puede mostrar una foto vieja.
+cambios = 0
+
+
+def _hubo_cambio() -> None:
+    global cambios
+    cambios += 1
+
+
 async def asegurar_indices() -> None:
     await db.medios.create_index([("tienda_id", 1), ("estado", 1), ("creado", -1)], name="biblioteca")
     # Una misma foto (mismo archivo) no se guarda dos veces en la tienda
@@ -402,6 +413,7 @@ async def reemplazar(medio_id: ObjectId, datos: bytes, *, version_vista: int, us
     if actualizado is None:
         await _borrar_archivos(_archivos({"tamanos": tamanos, "maestra": maestra}))
         raise MedioError("Esta foto cambió mientras la mirabas. Recargá la página.", codigo="medio_cambio")
+    _hubo_cambio()
     await _auditar("medio_reemplazado", actualizado, usuario=usuario, usuario_id=usuario_id, ip=ip,
                    agente=agente, version=version)
     return actualizado, True
@@ -420,6 +432,7 @@ async def cambiar_alt(medio_id: ObjectId, alt: str, *, usuario: str, usuario_id=
         {"$set": {"alt": texto, "actualizado": ahora()}}, return_document=ReturnDocument.AFTER)
     if actualizado is None:
         raise MedioError("No encontramos esa foto.", 404)
+    _hubo_cambio()
     await _auditar("medio_alt", actualizado, usuario=usuario, usuario_id=usuario_id, ip=ip, agente=agente)
     return actualizado
 
@@ -446,6 +459,7 @@ async def a_papelera(medio_id: ObjectId, *, usuario: str, usuario_id=None, ip: s
         return_document=ReturnDocument.AFTER)
     if actualizado is None:
         raise MedioError("Esta foto cambió mientras la mirabas. Recargá la página.", codigo="medio_cambio")
+    _hubo_cambio()
     # Segunda mirada: si justo entre el primer control y el cambio alguien la
     # eligió en otra sección, vuelve a la biblioteca. (Las secciones hacen el
     # control simétrico después de guardar: alguno de los dos lados lo ve.)
@@ -457,6 +471,7 @@ async def a_papelera(medio_id: ObjectId, *, usuario: str, usuario_id=None, ip: s
         await db.medios.update_one({"_id": medio_id, "estado": "papelera",
                                     "en_papelera_desde": actualizado["en_papelera_desde"]},
                                    {"$set": {"estado": "activo", "en_papelera_desde": None}})
+        _hubo_cambio()
         if lista is None:
             raise NoSePudoVerificar()
         raise EnUso(lista)
@@ -477,6 +492,7 @@ async def restaurar(medio_id: ObjectId, *, usuario: str, usuario_id=None, ip: st
         return_document=ReturnDocument.AFTER)
     if actualizado is None:
         raise MedioError("No encontramos esa foto: puede que ya se haya borrado.", 404)
+    _hubo_cambio()
     await _auditar("medio_restaurado", actualizado, usuario=usuario, usuario_id=usuario_id, ip=ip, agente=agente)
     return actualizado
 
@@ -512,6 +528,7 @@ async def eliminar(medio_id: ObjectId, *, usuario: str | None, usuario_id=None, 
         {"$set": {"estado": "borrando", "borrando_desde": ahora()}}, return_document=ReturnDocument.AFTER)
     if tomado is None:
         return False
+    _hubo_cambio()
     await _terminar_borrado(tomado)
     await _auditar("medio_eliminado", tomado, usuario=usuario, usuario_id=usuario_id, origen=origen,
                    ip=ip, agente=agente)

@@ -23,7 +23,10 @@ Portada, Nosotros y Contacto → "contenido".
 """
 
 import copy
+import functools
 import logging
+import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -277,17 +280,14 @@ async def _mapa_medios(*valores) -> dict:
     return {m["_id"]: m for m in documentos}
 
 
-async def publico(*, borrador_portada: bool = False) -> dict:
-    """Todo lo que usan las páginas de la tienda, ya armado.
-
-    Si MongoDB no responde, la tienda igual se ve: con el contenido por defecto.
-    `borrador_portada`: para la vista previa del panel (muestra el borrador).
-    """
+async def _leer(borrador_portada: bool) -> tuple[dict, bool]:
+    """Arma el contenido desde MongoDB. Devuelve (contenido, si se leyó todo bien)."""
+    completo = True
     try:
         documentos = await _documentos()
     except Exception:
         log.exception("No se pudo leer el contenido editable; se muestra el contenido por defecto")
-        documentos = {}
+        documentos, completo = {}, False
     secciones = {s: _completar(s, (documentos.get(s) or {}).get("datos")) for s in SECCIONES}
     if borrador_portada and (documentos.get("portada") or {}).get("borrador") is not None:
         secciones["portada"] = _completar("portada", documentos["portada"]["borrador"])
@@ -295,8 +295,84 @@ async def publico(*, borrador_portada: bool = False) -> dict:
         mapa = await _mapa_medios(*secciones.values())
     except Exception:
         log.exception("No se pudieron leer las fotos del contenido; se muestran las originales")
-        mapa = {}
-    return armar(secciones, mapa)
+        mapa, completo = {}, False
+    return armar(secciones, mapa), completo
+
+
+# ---------------------------------------------------------------------------
+# Caché del contenido público
+# ---------------------------------------------------------------------------
+# Cada página de la tienda necesita el contenido (menú, pie, textos): sin caché
+# son dos consultas a MongoDB por visita. Se guarda en memoria, por tienda, y:
+# - se descarta en cuanto el panel guarda, publica o descarta contenido, o cambia
+#   una foto (servicios/medios.cambios): un cambio se ve en la visita siguiente;
+# - vence sola a los CACHE_SEGUNDOS, por los cambios hechos fuera de este proceso
+#   (herramientas de línea de comandos o la base editada a mano);
+# - nunca guarda la vista previa (el borrador) ni una lectura que falló;
+# - si MongoDB falla, se muestra el último contenido leído bien (no el de fábrica)
+#   y se vuelve a probar a los CACHE_SEGUNDOS, no en cada visita.
+# Render corre un solo proceso: la caché y su invalidación son de ese proceso.
+CACHE_SEGUNDOS = 30
+
+
+@dataclass
+class _Guardado:
+    momento: float          # time.monotonic() de la última lectura (o del último intento fallido)
+    firma: tuple[int, int]  # (_generacion, medios.cambios) cuando se leyó
+    sitio: dict
+
+
+_cache: dict[str, _Guardado] = {}
+_generacion = 0
+
+
+def _firma() -> tuple[int, int]:
+    return _generacion, medios.cambios
+
+
+def invalidar_cache() -> None:
+    """El contenido cambió: la próxima visita lo vuelve a leer de MongoDB."""
+    global _generacion
+    _generacion += 1
+    _cache.clear()
+
+
+def _invalida_cache(funcion):
+    """Para las funciones que escriben contenido: invalida al terminar, salga bien o mal
+    (también deshacen cambios al fallar). Una lectura que empezó antes no se guarda: su firma ya no coincide."""
+    @functools.wraps(funcion)
+    async def envoltura(*args, **kwargs):
+        try:
+            return await funcion(*args, **kwargs)
+        finally:
+            invalidar_cache()
+    return envoltura
+
+
+async def publico(*, borrador_portada: bool = False) -> dict:
+    """Todo lo que usan las páginas de la tienda, ya armado.
+
+    Si MongoDB no responde, la tienda igual se ve: con el último contenido leído
+    bien o, si no hay ninguno, con el contenido por defecto.
+    `borrador_portada`: para la vista previa del panel (muestra el borrador, sin caché).
+    """
+    if borrador_portada:
+        return (await _leer(True))[0]
+    clave, firma, momento = config.TIENDA_ID, _firma(), time.monotonic()
+    guardado = _cache.get(clave)
+    vigente = guardado is not None and guardado.firma == firma
+    if vigente and momento - guardado.momento < CACHE_SEGUNDOS:
+        return copy.deepcopy(guardado.sitio)
+    sitio, completo = await _leer(False)
+    if completo:
+        if _firma() == firma:   # nadie escribió mientras se leía
+            _cache[clave] = _Guardado(momento, firma, sitio)
+        return copy.deepcopy(sitio)
+    if vigente:
+        log.warning("MongoDB no respondió: se muestra el último contenido leído bien")
+        guardado.momento = momento   # se reintenta en CACHE_SEGUNDOS
+        return copy.deepcopy(guardado.sitio)
+    return sitio
 
 
 def armar(secciones: dict, mapa: dict) -> dict:
@@ -394,6 +470,7 @@ def _cambios(antes: dict, despues: dict) -> list[str]:
     return sorted(k for k in set(antes) | set(despues) if antes.get(k) != despues.get(k))
 
 
+@_invalida_cache
 async def guardar(seccion: str, datos: dict, version: int, *, usuario: dict, ip: str | None = None,
                   agente: str | None = None) -> dict:
     """Guarda la sección (en la portada: el borrador). `datos` ya validado por models.contenido."""
@@ -464,6 +541,7 @@ async def _portada_con_borrador(version: int) -> dict:
     return actual
 
 
+@_invalida_cache
 async def publicar_portada(version: int, *, usuario: dict, ip: str | None = None, agente: str | None = None) -> dict:
     actual = await _portada_con_borrador(version)
     borrador = actual["borrador"]
@@ -495,6 +573,7 @@ async def publicar_portada(version: int, *, usuario: dict, ip: str | None = None
     return await para_panel("portada")
 
 
+@_invalida_cache
 async def descartar_borrador(version: int, *, usuario: dict, ip: str | None = None, agente: str | None = None) -> dict:
     await _portada_con_borrador(version)
     hecho = await db.contenido.find_one_and_update(

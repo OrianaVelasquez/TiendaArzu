@@ -17,9 +17,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
@@ -31,12 +34,38 @@ os.environ["MEDIA_LOCAL_DIR"] = str(CARPETA)
 os.environ["ALMACENAMIENTO"] = "local"
 os.environ["ENTORNO"] = "desarrollo"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+RAIZ = Path(__file__).resolve().parent.parent
+
+from pymongo import monitoring  # noqa: E402
+
+
+class ContadorConsultas(monitoring.CommandListener):
+    """Anota cada lectura a la base de prueba (colección): para medir la caché.
+    Se registra antes de crear el cliente de la aplicación, que así la usa."""
+
+    def __init__(self):
+        self.lecturas = []
+
+    def started(self, evento):
+        if evento.database_name == BASE and evento.command_name in ("find", "aggregate", "count", "distinct"):
+            self.lecturas.append(evento.command.get(evento.command_name))
+
+    def succeeded(self, evento):
+        pass
+
+    def failed(self, evento):
+        pass
+
+
+CONSULTAS = ContadorConsultas()
+monitoring.register(CONSULTAS)
 
 import httpx  # noqa: E402
 from bson import ObjectId, json_util  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import config  # noqa: E402
+import database  # noqa: E402
 from database import db  # noqa: E402
 from main import CABECERAS_PANEL, CSP_VISTA_PREVIA, app  # noqa: E402
 from models.contenido import NosotrosDatos  # noqa: E402
@@ -761,12 +790,13 @@ async def main():
         r = await tienda.get(f"/productos/{p_garg}")
         comprobar("un producto de Gargantillas sigue disponible", r.status_code == 200)
 
-    # Con MongoDB caído para el contenido, la tienda se ve con lo de siempre
+    # Con MongoDB caído para el contenido y nada leído antes, la tienda se ve con lo de siempre
     original = contenido._documentos
 
     async def falla():
         raise RuntimeError("sin conexión")
     contenido._documentos = falla
+    contenido.invalidar_cache()
     try:
         async with cliente(origen=None) as tienda:
             r = await tienda.get("/")
@@ -775,9 +805,247 @@ async def main():
     finally:
         contenido._documentos = original
 
+    await probar_cache_y_consultas()
+    probar_espera_de_mongodb()
+
     huella_despues = await huella_real()
     comprobar("la base real (mi_tienda) no cambió ni un documento", huella_antes == huella_despues and huella_antes,
               [k for k in huella_antes if huella_antes.get(k) != huella_despues.get(k)])
+
+
+# ============================================================ Rendimiento (A4, B5, B6)
+async def lecturas(c, ruta, **extra):
+    """Hace la visita y devuelve (respuesta, lecturas a MongoDB por colección)."""
+    CONSULTAS.lecturas.clear()
+    r = await c.get(ruta, **extra)
+    return r, Counter(CONSULTAS.lecturas)
+
+
+def vencer_cache():
+    for guardado in contenido._cache.values():
+        guardado.momento -= contenido.CACHE_SEGUNDOS + 1
+
+
+async def probar_cache_y_consultas():
+    paginas = ("/", "/productos-tienda", "/nosotros", "/contacto", "/carrito", "/checkout")
+    async with cliente(origen=None) as tienda, cliente("10.9.0.1") as panel:
+        h = {"X-CSRF-Token": await ingresar(panel, "duena_prueba", CLAVE_DUENA)}
+
+        # --- A4: una lectura del contenido por proceso, no por visita ---------------------
+        medidas = {}
+        for ruta in paginas:
+            contenido.invalidar_cache()
+            _, fria = await lecturas(tienda, ruta)
+            r, tibia = await lecturas(tienda, ruta)
+            medidas[ruta] = (sum(fria.values()), sum(tibia.values()))
+            comprobar(f"caché: {ruta} lee el contenido en la primera visita", fria["contenido"] == 1, fria)
+            comprobar(f"caché: {ruta} no lo vuelve a leer en la siguiente (ni sus fotos)",
+                      r.status_code == 200 and tibia["contenido"] == 0 and tibia["medios"] == 0, tibia)
+        print("     lecturas a MongoDB por visita (primera → siguientes):", medidas)
+        _, uno = await lecturas(tienda, "/carrito")
+        _, otro = await lecturas(tienda, "/checkout")
+        comprobar("caché: carrito y checkout no consultan MongoDB con la caché cargada",
+                  sum(uno.values()) == 0 and sum(otro.values()) == 0, (uno, otro))
+
+        # --- B5: el inicio no lee el catálogo -------------------------------------------------
+        r, inicio = await lecturas(tienda, "/")
+        comprobar("inicio: no lee el catálogo en el servidor", inicio["productos"] == 0, inicio)
+        publicado = await db.contenido.find_one({"_id": contenido._id("portada")})
+        ids = json.loads(re.search(r"data-ids='([^']*)'", r.text).group(1))
+        comprobar("inicio: los Elegidos siguen recibiendo los ids publicados (los arma el navegador)",
+                  ids == (publicado.get("datos") or {}).get("destacados", []) and ids
+                  and '<script type="module" src="/static/js/portada.js">' in r.text, ids)
+        _, catalogo_r = await lecturas(tienda, "/productos-tienda")
+        comprobar("la página de productos sí lee el catálogo", catalogo_r["productos"] >= 1, catalogo_r)
+
+        # --- Se invalida al guardar, publicar o cambiar una foto ----------------------------
+        await tienda.get("/")
+        marca = await contenido.para_panel("marca")
+        lema = "Brillo propio, siempre."
+        r = await panel.post("/admin/api/contenido/marca", headers=h,
+                             json={**marca["datos"], "lema": lema, "version": marca["version"]})
+        comprobar("caché: guardar Marca se ve en la visita siguiente",
+                  r.status_code == 200 and lema in (await tienda.get("/contacto")).text, r.text[:200])
+
+        await tienda.get("/")
+        portada = await contenido.para_panel("portada")
+        r = await panel.post("/admin/api/contenido/portada", headers=h,
+                             json={**portada["datos"], "bajada": "Bajada solo en borrador.", "version": portada["version"]})
+        version = r.json()["seccion"]["version"]
+        previa1 = (await panel.get("/admin/portada/vista-previa")).text
+        previa2 = (await panel.get("/admin/portada/vista-previa")).text
+        comprobar("caché: el borrador no llega a la tienda, la vista previa sí (dos veces)",
+                  "Bajada solo en borrador." not in (await tienda.get("/")).text
+                  and "Bajada solo en borrador." in previa1 and "Bajada solo en borrador." in previa2)
+        r = await panel.post("/admin/api/contenido/portada/publicar", headers=h, json={"version": version})
+        comprobar("caché: publicar la portada se ve en la visita siguiente",
+                  r.status_code == 200 and "Bajada solo en borrador." in (await tienda.get("/")).text)
+        portada = await contenido.para_panel("portada")
+        r = await panel.post("/admin/api/contenido/portada", headers=h,
+                             json={**portada["datos"], "bajada": "Otro borrador.", "version": portada["version"]})
+        r = await panel.post("/admin/api/contenido/portada/descartar", headers=h,
+                             json={"version": r.json()["seccion"]["version"]})
+        comprobar("caché: descartar el borrador no cambia la tienda",
+                  "Bajada solo en borrador." in (await tienda.get("/")).text, r.status_code)
+
+        nosotros = await db.contenido.find_one({"_id": contenido._id("nosotros")})
+        fid = str(nosotros["datos"]["foto"]["medio_id"])
+        await tienda.get("/nosotros")
+        r = await panel.post(f"/admin/api/medios/{fid}/alt", headers=h, json={"alt": "Taller con hilos de colores"})
+        comprobar("caché: cambiar el texto alternativo de una foto en uso se ve enseguida",
+                  r.status_code == 200 and "Taller con hilos de colores" in (await tienda.get("/nosotros")).text)
+        antes = await db.medios.find_one({"_id": ObjectId(fid)})
+        await tienda.get("/nosotros")
+        r = await panel.post(f"/admin/api/medios/{fid}/reemplazo?version={antes['version']}", headers=h,
+                             content=foto((120, 30, 160)))
+        despues = await db.medios.find_one({"_id": ObjectId(fid)})
+        html = (await tienda.get("/nosotros")).text
+        comprobar("caché: reemplazar una foto en uso muestra la nueva enseguida",
+                  r.status_code == 200 and medios.url(despues, 640) in html and medios.url(antes, 640) not in html,
+                  r.text[:200])
+
+        # --- Cambios hechos fuera del panel: a lo sumo CACHE_SEGUNDOS ---------------------
+        await tienda.get("/")
+        await db.contenido.update_one({"_id": contenido._id("marca")}, {"$set": {"datos.lema": "Editado a mano, en la base."}})
+        comprobar("caché: un cambio hecho directo en la base espera a que venza la caché",
+                  "Editado a mano" not in (await tienda.get("/")).text)
+        vencer_cache()
+        r, n = await lecturas(tienda, "/")
+        comprobar(f"caché: vencidos los {contenido.CACHE_SEGUNDOS} s se vuelve a leer y se ve",
+                  n["contenido"] == 1 and "Editado a mano" in r.text, n)
+        await db.contenido.update_one({"_id": contenido._id("marca")}, {"$set": {"datos.lema": lema}})
+        contenido.invalidar_cache()
+
+        # --- Carrera: un guardado durante la lectura --------------------------------------
+        original = contenido._documentos
+
+        async def con_guardado_en_medio():
+            documentos = await original()
+            contenido.invalidar_cache()   # alguien guardó mientras se leía
+            return documentos
+        contenido._documentos = con_guardado_en_medio
+        try:
+            await tienda.get("/")
+        finally:
+            contenido._documentos = original
+        comprobar("caché: una lectura que se cruzó con un guardado no queda guardada", not contenido._cache)
+
+        # --- MongoDB caído: último contenido conocido -------------------------------------
+        await tienda.get("/")
+        vencer_cache()
+        intentos = []
+
+        async def falla():
+            intentos.append(1)
+            raise RuntimeError("sin conexión (prueba)")
+        contenido._documentos = falla
+        try:
+            r1 = await tienda.get("/contacto")
+            r2 = await tienda.get("/carrito")
+            comprobar("caída: se muestra el último contenido leído bien, no el de fábrica",
+                      r1.status_code == 200 and lema in r1.text and "Todo en exceso es malo," not in r1.text)
+            comprobar("caída: no se reintenta en cada visita", len(intentos) == 1 and lema in r2.text, len(intentos))
+            vencer_cache()
+            await tienda.get("/")
+            comprobar(f"caída: a los {contenido.CACHE_SEGUNDOS} s se vuelve a intentar", len(intentos) == 2)
+            contenido.invalidar_cache()
+            r = await tienda.get("/")
+            comprobar("caída sin nada leído antes: contenido de fábrica, sin guardarlo en la caché",
+                      "Todo en exceso es malo," in r.text and not contenido._cache)
+        finally:
+            contenido._documentos = original
+        comprobar("cuando MongoDB vuelve, se ve el contenido real", lema in (await tienda.get("/")).text)
+
+        # --- Copias, tiendas y usuarios ---------------------------------------------------
+        sitio = await contenido.publico()
+        sitio["lema"] = "modificado por quien lo usa"
+        sitio["categorias"].clear()
+        otra = await contenido.publico()
+        comprobar("caché: cada visita recibe su propia copia", otra["lema"] == lema and otra["categorias"])
+        await db.contenido.insert_one({"_id": "otra:marca", "tienda_id": "otra", "seccion": "marca",
+                                       "datos": {"lema": "Lema de otra tienda"}, "version": 1})
+        contenido.invalidar_cache()
+        html = (await tienda.get("/")).text
+        comprobar("caché: nunca mezcla contenido de otra tienda",
+                  "Lema de otra tienda" not in html and set(contenido._cache) == {config.TIENDA_ID})
+        await db.contenido.delete_one({"_id": "otra:marca"})
+        con_sesion = (await panel.get("/contacto")).text
+        sin_sesion = (await tienda.get("/contacto")).text
+        comprobar("caché: la página es la misma con o sin sesión del panel (nada por usuario)",
+                  con_sesion == sin_sesion)
+
+
+# Se ejecuta en otro proceso, con MongoDB en una dirección que no responde.
+SCRIPT_SIN_BASE = r"""
+import asyncio, json, time, httpx
+import database, main
+async def revisar():
+    o = database.client.options
+    salida = {"espera": [o.server_selection_timeout, o.pool_options.connect_timeout]}
+    transporte = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transporte, base_url="http://prueba", timeout=120) as c:
+        for ruta in %s:
+            inicio = time.perf_counter()
+            r = await c.get(ruta)
+            salida[ruta] = [r.status_code, round(time.perf_counter() - inicio, 1), "Todo en exceso es malo," in r.text]
+    print("RESULTADO" + json.dumps(salida))
+asyncio.run(revisar())
+"""
+
+
+def sin_base(rutas, url="mongodb://10.255.255.1:27017/?directConnection=true", **entorno_extra):
+    entorno = {**os.environ, "MONGODB_URL": url, "MONGODB_DB": f"{BASE}_sin_base", "PYTHONPATH": str(RAIZ),
+               **entorno_extra}
+    r = subprocess.run([sys.executable, "-c", SCRIPT_SIN_BASE % json.dumps(rutas)], cwd=RAIZ, env=entorno,
+                       capture_output=True, text=True, encoding="utf-8", timeout=300)
+    linea = next((l for l in r.stdout.splitlines() if l.startswith("RESULTADO")), None)
+    return json.loads(linea[len("RESULTADO"):]) if linea else {"error": r.stderr[-500:]}
+
+
+def probar_espera_de_mongodb():
+    # --- Opciones del cliente -------------------------------------------------------------
+    url = "mongodb+srv://usuario:clave@ejemplo.mongodb.net/?retryWrites=true"
+    comprobar("MongoDB: espera 5 s por defecto para encontrar el servidor y para conectarse",
+              database.opciones_cliente(url, {}) == {"tz_aware": True, "serverSelectionTimeoutMS": 5000,
+                                                       "connectTimeoutMS": 5000})
+    comprobar("MongoDB: MONGODB_ESPERA_MS la cambia",
+              database.opciones_cliente(url, {"MONGODB_ESPERA_MS": " 8000 "})["serverSelectionTimeoutMS"] == 8000)
+    for valor in ("abc", "500", "70000"):
+        try:
+            database.opciones_cliente(url, {"MONGODB_ESPERA_MS": valor})
+            comprobar(f"MongoDB: MONGODB_ESPERA_MS={valor} → error claro", False)
+        except ValueError as error:
+            comprobar(f"MongoDB: MONGODB_ESPERA_MS={valor} → error claro", "MONGODB_ESPERA_MS" in str(error))
+    propia = database.opciones_cliente(url + "&serverselectiontimeoutms=1500", {})
+    comprobar("MongoDB: si la URL trae su propia espera, manda la URL",
+              "serverSelectionTimeoutMS" not in propia and propia["connectTimeoutMS"] == 5000, propia)
+    o = database.client.options
+    esperado = database.opciones_cliente(os.environ["MONGODB_URL"])
+    comprobar("MongoDB: el cliente de la aplicación usa esas esperas, sin límite a las operaciones largas",
+              o.server_selection_timeout == esperado.get("serverSelectionTimeoutMS", 30000) / 1000
+              and o.pool_options.socket_timeout is None, (o.server_selection_timeout, o.pool_options.socket_timeout))
+
+    # --- Con MongoDB inaccesible ----------------------------------------------------------
+    rutas = ["/", "/contacto", "/carrito", "/checkout", "/nosotros", "/productos-tienda"]
+    inicio = time.perf_counter()
+    salida = sin_base(rutas)
+    print("     MongoDB inaccesible, [estado, segundos, contenido de fábrica]:", salida,
+          f"total {time.perf_counter() - inicio:.1f} s")
+    comprobar("sin base: el proceso arranca", "error" not in salida, salida.get("error"))
+    if "error" in salida:
+        return
+    comprobar("sin base: el cliente espera 5 s (no 30)", salida["espera"] == [5.0, 5.0], salida["espera"])
+    for ruta in rutas[:-1]:
+        estado, segundos, de_fabrica = salida[ruta]
+        comprobar(f"sin base: {ruta} responde con el contenido de fábrica en menos de 8 s",
+                  estado == 200 and de_fabrica and segundos < 8, salida[ruta])
+    comprobar("sin base: el inicio espera una sola vez (contenido y testimonios a la vez)",
+              salida["/"][1] < 8, salida["/"])
+    comprobar("sin base: el catálogo falla en menos de 8 s en lugar de 30",
+              salida["/productos-tienda"][1] < 8, salida["/productos-tienda"])
+    salida = sin_base(["/contacto"], url="mongodb://10.255.255.1:27017/?directConnection=true&serverSelectionTimeoutMS=1500")
+    comprobar("sin base: una espera escrita en la URL se respeta",
+              salida.get("espera", [None])[0] == 1.5 and salida.get("/contacto", [0, 99])[1] < 4, salida)
 
 
 def config_categorias():

@@ -100,7 +100,9 @@ se cambian con un commit revisado, no desde el panel.
 `LOGIN_INTENTOS_USUARIO`, `LOGIN_INTENTOS_IP`, `LOGIN_VENTANA_MINUTOS`,
 `INTERVALO_LIMPIEZA_SEGUNDOS`, `IMAGEN_MAX_MB`, `IMAGEN_LOTE`, `IMAGEN_MAX_MEGAPIXELES`,
 `SUBIDAS_POR_HORA`, `PAPELERA_DIAS`, `PEDIDOS_POR_IP_15_MIN`, `PEDIDOS_POR_IP_DIA` (límite de
-pedidos del checkout; ver `docs/pedidos.md`).
+pedidos del checkout; ver `docs/pedidos.md`), `MONGODB_ESPERA_MS` (cuánto se espera a MongoDB
+antes de darse por vencido: 5000 por defecto, entre 1000 y 60000; con Atlas caído, las páginas
+aparecen con el contenido por defecto en ese tiempo en lugar de 30 s).
 
 **No definir en Render:**
 

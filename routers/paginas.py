@@ -2,6 +2,8 @@
 # Páginas de la tienda. Todas reciben `sitio`: el contenido que se edita desde
 # el panel (categorías, marca, portada, nosotros, contacto), ya armado por
 # servicios.contenido. Mientras nadie lo edite, es el contenido de siempre.
+import asyncio
+
 from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 import config
@@ -13,17 +15,23 @@ router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 
 
-async def _pagina(request: Request, nombre: str, *, vista_previa: bool = False, **contexto):
-    sitio = await contenido.publico(borrador_portada=vista_previa)
+async def _pagina(request: Request, nombre: str, *, vista_previa: bool = False, sitio: dict | None = None,
+                  **contexto):
+    if sitio is None:
+        sitio = await contenido.publico(borrador_portada=vista_previa)
     return templates.TemplateResponse(request=request, name=nombre,
                                       context={"sitio": sitio, "vista_previa": vista_previa, **contexto})
 
 
 async def pagina_inicio(request: Request, *, vista_previa: bool = False):
-    """El inicio; con vista_previa (solo desde el panel) muestra el borrador de la portada."""
-    productos = await catalogo.catalogo()
-    return await _pagina(request, "index.html", vista_previa=vista_previa, productos=productos,
-                         testimonios=await testimonios.publicos())
+    """El inicio; con vista_previa (solo desde el panel) muestra el borrador de la portada.
+
+    No lee el catálogo: los «Elegidos» los arma el navegador (static/js/portada.js
+    pide /productos/ con los ids de portada.destacados).
+    """
+    # A la vez: si MongoDB no responde, las dos esperas no se suman
+    sitio, lista = await asyncio.gather(contenido.publico(borrador_portada=vista_previa), testimonios.publicos())
+    return await _pagina(request, "index.html", vista_previa=vista_previa, sitio=sitio, testimonios=lista)
 
 
 @router.get("/")
