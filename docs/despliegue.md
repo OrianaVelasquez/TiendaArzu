@@ -1,8 +1,17 @@
 # Despliegue en Render (plan gratuito)
 
 Cómo publicar la tienda en Render Free. La configuración está en `render.yaml` (un *Blueprint* de
-Render). **Todavía no se desplegó.** Este documento describe el primer despliegue, contra una base
-de staging, y el paso posterior a la base real.
+Render). Este documento describe el primer despliegue, contra una base de staging, cómo actualizar
+esa versión y el paso posterior a la base real.
+
+## Estado actual
+
+- **Staging publicado** en `https://tiendaarzu.onrender.com`, desde la rama
+  `despliegue/render-free`, con la base `arzu_staging`.
+- **Versión:** la de `main` (`cb48864`, merge del PR #1). El 31/12/2026 `despliegue/render-free`
+  se adelantó hasta `main` agregando commits, sin cambiar la configuración de Render.
+- **Sin conectar:** Gmail (el correo queda «sin configurar») y R2 (no se pueden subir fotos).
+- **La base real (`mi_tienda`) no se usa todavía.** Ver «Paso a la base real».
 
 ## Qué hay en el repositorio
 
@@ -22,7 +31,7 @@ de staging, y el paso posterior a la base real.
 ## Antes de crear el servicio
 
 1. **El código tiene que estar en GitHub.** Render despliega desde una rama del repositorio
-   remoto. Publicar las ramas (o integrarlas en `main`) es una decisión aparte.
+   remoto: hoy, `despliegue/render-free` (ver «Actualizar staging»).
 2. **Base de staging en Atlas.** El primer despliegue usa la base `arzu_staging`, separada de la
    real (`render.yaml` la fija en `MONGODB_DB`). Conviene un usuario de Atlas propio para Render,
    con permiso de lectura y escritura **solo** sobre esa base.
@@ -64,6 +73,29 @@ panel del servicio → *Environment*.
 
 Las variables con valor en `render.yaml` (`MONGODB_DB`, `FORWARDED_ALLOW_IPS`) las fija el archivo:
 se cambian con un commit revisado, no desde el panel.
+
+## Actualizar staging
+
+El servicio despliega la rama `despliegue/render-free`, que se mantiene igual a `main`. Para
+publicar una versión nueva, sin tocar la configuración de Render:
+
+1. Integrar los cambios en `main` (por un Pull Request revisado).
+2. Comprobar que `despliegue/render-free` no tenga commits propios:
+   `git fetch origin` y `git log --oneline origin/main..origin/despliegue/render-free` (no debe
+   mostrar nada).
+3. Adelantar la rama hasta `main`, solo agregando commits (sin `--force`: si la rama hubiera
+   divergido, Git rechaza el push):
+   `git push origin origin/main:refs/heads/despliegue/render-free`
+4. Con el despliegue automático apagado, el push no publica nada. En Render: **Manual Deploy →
+   Deploy latest commit**, y comprobar que el despliegue muestre el commit esperado.
+5. Hacer las comprobaciones de «Después del primer despliegue».
+
+Si el Blueprint relee `render.yaml` después del push, aplica lo que cambió en el archivo; las
+variables `sync: false` conservan lo cargado en el panel. Antes de adelantar la rama, revisar con
+`git diff origin/despliegue/render-free origin/main -- render.yaml` si cambió algo del servicio.
+
+**Volver atrás:** desplegar desde Render un despliegue o commit anterior. La rama no se reescribe y
+la base de datos no se toca.
 
 ## Variables de entorno
 
@@ -224,6 +256,44 @@ una de ellas.
 4. Ingreso al panel con la cuenta de staging; verificación de la IP (ver «Proxy de Render»).
 5. El panel no deja subir fotos y explica por qué.
 6. Las direcciones `http://` redirigen o responden por `https://` y la cookie del panel funciona.
+7. En producción, `/docs`, `/redoc` y `/openapi.json` responden 404 y `GET /pedidos/` sin token
+   responde 401.
+8. Las páginas de la tienda llegan con `Content-Security-Policy`, `X-Frame-Options: DENY`,
+   `X-Content-Type-Options: nosniff`, `Referrer-Policy` y `Permissions-Policy`.
+9. Un cambio publicado desde el panel (portada o Nosotros) aparece en la tienda en 30 segundos
+   como máximo.
+
+### Resultado del 31/12/2026 (versión `cb48864`)
+
+Pruebas manuales en el panel y la tienda de staging, todas satisfactorias:
+
+- Ingreso al panel con la cuenta de staging.
+- Compras de prueba desde la tienda y gestión completa de esos pedidos desde el panel.
+- Publicación de cambios en Nosotros: el cambio se ve en la tienda.
+- Cierre de sesión, nuevo ingreso y cookie del panel que se mantiene al navegar.
+- Los ingresos fallidos quedan registrados en la actividad del panel.
+- La subida de fotos está bloqueada, con el aviso de que falta conectar R2.
+- El correo de los pedidos figura como no conectado; no se envió ningún correo.
+
+Comprobado desde afuera (sin sesión):
+
+- Tienda, Nosotros, productos, contacto, carrito y el ingreso al panel responden 200; todos los
+  archivos que pide la portada (estilos, scripts, fotos) responden 200.
+- `http://` redirige a `https://` (301).
+- `/docs`, `/redoc` y `/openapi.json` responden 404, `GET /pedidos/` 401 y `POST /pedidos/` 410.
+- Las cinco cabeceras de seguridad están presentes.
+- Las respuestas llegan con `Server: cloudflare`: hay un proxy de Cloudflare delante del de
+  Render.
+
+Pendientes:
+
+- **IP de quien visita.** Que el ingreso fallido quede registrado no confirma que la IP anotada
+  sea la real: con Cloudflare delante de Render puede ser la de un proxy. Falta compararla con la
+  IP pública propia, como indica «Proxy de Render» (punto 4), y no cambiar `FORWARDED_ALLOW_IPS`
+  sin confirmar con Render qué rangos usa.
+- **Gmail y R2** siguen sin conectar (ver «Gmail» y «Fotos y R2»).
+
+Staging sigue usando `arzu_staging`; la base real `mi_tienda` no se usa ni se modifica.
 
 ## Paso a la base real
 

@@ -1,12 +1,12 @@
 # TiendaArzú
 
-Tienda en línea de accesorios hechos a mano: aros, pulseras, collares, anillos, tobilleras y
-gargantillas. Incluye la tienda pública, un panel de administración propio y una API pequeña, sin
+Tienda en línea de accesorios hechos a mano: aros, pulseras, collares, anillos y tobilleras.
+Incluye la tienda pública, un panel de administración propio y una API pequeña, sin
 plataformas de e-commerce de terceros.
 
-> **Estado:** en desarrollo. Hay un entorno de prueba (staging) publicado en Render con una base
-> de datos separada de la real. La rama actual (`panel/contenido-editable`) **todavía no está
-> desplegada ni mergeada** a `main`. Ver [Despliegue](#despliegue).
+> **Estado:** en desarrollo. Hay un entorno de prueba (staging) publicado en Render, con la
+> versión de `main` y una base de datos separada de la real. La tienda todavía no usa la base
+> real. Ver [Despliegue](#despliegue).
 
 ## Funcionalidades
 
@@ -51,9 +51,11 @@ plataformas de e-commerce de terceros.
 
 ## Stack
 
-- **Python 3.15** con **FastAPI** y **Uvicorn**.
-- **MongoDB Atlas** con el cliente asíncrono de **pymongo**.
-- Plantillas **Jinja**; JavaScript y CSS sin frameworks.
+- **Frontend:** HTML con plantillas **Jinja**, CSS y JavaScript puro, sin frameworks frontend
+  (ni librerías de interfaz como React, Vue o Angular).
+- **Backend:** **Python 3.15** con **FastAPI**.
+- **Servidor:** **Uvicorn**.
+- **Base de datos:** **MongoDB Atlas** con el cliente asíncrono de **pymongo**.
 - **Pillow** (y `pillow-heif`) para procesar fotos, **argon2** para contraseñas y **JWT** para la API.
 - Dependencias con **uv** (`pyproject.toml` y `uv.lock`); `requirements.txt` se genera desde el lock.
 - Despliegue en **Render** (plan gratuito).
@@ -138,7 +140,12 @@ Suites: `probar_pedidos`, `probar_checkout`, `probar_seguridad`, `probar_panel_a
 
 - **Staging:** publicado en Render (plan gratuito) desde la rama `despliegue/render-free`, con una
   base separada de la real (`arzu_staging`). La configuración está en `render.yaml`.
-- **Rama actual:** `panel/contenido-editable` todavía no está desplegada ni mergeada a `main`.
+- **Versión publicada:** la de `main`. `despliegue/render-free` se adelanta hasta `main` solo
+  agregando commits, y cada despliegue se lanza a mano desde Render.
+- **Pruebas en staging (31/12/2026):** ingreso y cierre de sesión del panel, compras de prueba,
+  gestión de pedidos, publicación de Nosotros, registro de ingresos fallidos y avisos de Gmail y R2
+  sin conectar funcionan. Falta confirmar que la IP registrada sea la real de quien visita (hay un
+  proxy de Cloudflare delante de Render). Detalle en [docs/despliegue.md](docs/despliegue.md).
 - **Limitaciones del plan gratuito:** el disco se borra en cada despliegue (por eso las fotos de
   producción van a R2 y el correo no se simula), el servicio se duerme tras 15 minutos sin visitas
   y no hay consola para correr comandos.
