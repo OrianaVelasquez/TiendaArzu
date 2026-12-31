@@ -45,7 +45,8 @@ PANEL = {s: f"/admin/{s}" for s in SECCIONES}
 
 
 # ---------------------------------------------------------------------------
-# Lo que mostraba la tienda antes del panel (copiado de templates/contenido/)
+# Lo que mostraba la tienda antes del panel (copiado de las plantillas de templates/contenido/,
+# que se retiraron: están en el historial de git, commit 9834c73)
 # ---------------------------------------------------------------------------
 # Fotos originales: nombre base en static/fotos/ (-640.webp y -1280.webp) y su texto alternativo.
 FOTOS_ORIGINALES = {
@@ -351,6 +352,26 @@ async def _validar_fotos(guardado: dict) -> None:
                              422, "foto_no_disponible")
 
 
+async def _fotos_siguen_activas(guardado: dict | None) -> bool:
+    """Después de escribir: ¿alguien mandó a la papelera una de esas fotos justo entretanto?
+
+    Es la mitad que le toca a cada sección (igual que en productos): medios.a_papelera
+    mueve la foto y DESPUÉS vuelve a mirar dónde se usa; acá se escribe y DESPUÉS se
+    mira el estado de la foto. Así, de los dos, el que llega segundo siempre ve al otro.
+    """
+    ids = set(_refs(guardado))
+    if not ids:
+        return True
+    activas = await db.medios.count_documents({"_id": {"$in": list(ids)}, "tienda_id": config.TIENDA_ID,
+                                               "estado": "activo"})
+    return activas == len(ids)
+
+
+def _error_foto_en_papelera() -> ContenidoError:
+    return ContenidoError("Una de las fotos se mandó a la papelera mientras guardabas. Elegí otra y volvé a "
+                          "guardar.", 409, "foto_en_papelera")
+
+
 async def _validar_categorias(datos: dict) -> None:
     for c in datos["categorias"]:
         if c["visible"] and not c["foto"] and f"categoria:{c['clave']}" not in FOTOS_ORIGINALES:
@@ -410,6 +431,9 @@ async def guardar(seccion: str, datos: dict, version: int, *, usuario: dict, ip:
         except DuplicateKeyError:
             raise ContenidoError("Alguien guardó esta sección justo antes que vos. Recargá la página y volvé a "
                                  "hacer tus cambios.", 409, "version")
+        if not await _fotos_siguen_activas(nuevo):
+            await db.contenido.delete_one({"_id": _id(seccion), "version": 1})
+            raise _error_foto_en_papelera()
     else:
         hecho = await db.contenido.find_one_and_update(
             {"_id": _id(seccion), "version": version}, {"$set": valores, "$inc": {"version": 1}},
@@ -417,6 +441,13 @@ async def guardar(seccion: str, datos: dict, version: int, *, usuario: dict, ip:
         if hecho is None:
             raise ContenidoError("Alguien cambió esta sección mientras la editabas. Recargá la página para ver los "
                                  "cambios y volvé a hacer los tuyos.", 409, "version")
+        if not await _fotos_siguen_activas(nuevo):
+            # Vuelve a como estaba, solo si nadie guardó después (igual que en productos)
+            await db.contenido.update_one(
+                {"_id": _id(seccion), "version": hecho["version"]},
+                {"$set": {campo: actual.get(campo), "actualizado": actual.get("actualizado"),
+                          "actualizado_por": actual.get("actualizado_por")}, "$inc": {"version": 1}})
+            raise _error_foto_en_papelera()
     accion = "portada_borrador" if seccion == "portada" else "contenido_editado"
     await auditoria.registrar(accion, usuario=usuario, ip=ip, agente=agente,
                               detalle={"seccion": seccion, "nombre": NOMBRES[seccion], "cambios": cambios})
@@ -449,6 +480,14 @@ async def publicar_portada(version: int, *, usuario: dict, ip: str | None = None
     if hecho is None:
         raise ContenidoError("La portada cambió mientras la mirabas. Recargá la página antes de seguir.", 409,
                              "version")
+    if not await _fotos_siguen_activas(borrador):
+        # Vuelve a lo publicado antes y conserva el borrador, solo si nadie tocó la portada después
+        await db.contenido.update_one(
+            {"_id": _id("portada"), "version": hecho["version"]},
+            {"$set": {"datos": actual.get("datos"), "borrador": borrador, "publicado": actual.get("publicado"),
+                      "publicado_por": actual.get("publicado_por"), "actualizado": actual.get("actualizado"),
+                      "actualizado_por": actual.get("actualizado_por")}, "$inc": {"version": 1}})
+        raise _error_foto_en_papelera()
     await auditoria.registrar("portada_publicada", usuario=usuario, ip=ip, agente=agente,
                               detalle={"seccion": "portada", "nombre": "Portada",
                                        "cambios": _cambios(_completar("portada", actual.get("datos")),

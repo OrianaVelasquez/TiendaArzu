@@ -39,7 +39,7 @@ plantillas.env.filters["pesos"] = panel_pedidos.pesos
 plantillas.env.filters["fecha_corta"] = panel_pedidos.fecha_corta
 plantillas.env.filters["relativo"] = panel_pedidos.relativo
 
-# Navegación del panel. `etapa` = la sección todavía no está construida.
+# Navegación del panel.
 NAVEGACION = [
     {"clave": "inicio", "nombre": "Inicio", "url": "/admin", "permiso": "panel"},
     {"clave": "pedidos", "nombre": "Pedidos", "url": "/admin/pedidos", "permiso": "pedidos"},
@@ -58,16 +58,6 @@ NAVEGACION = [
     {"clave": "marca", "nombre": "Marca", "url": "/admin/marca", "permiso": "marca"},
     {"clave": "actividad", "nombre": "Actividad", "url": "/admin/actividad", "permiso": "auditoria"},
 ]
-
-
-def _secciones():
-    for item in NAVEGACION:
-        if not item.get("grupo"):
-            yield item
-        yield from item.get("hijos", [])
-
-
-SECCIONES = {s["clave"]: s for s in _secciones()}
 
 
 def _navegacion(permisos: set[str]) -> list[dict]:
@@ -118,11 +108,10 @@ async def inicio(request: Request):
     anterior = ingresos[1] if len(ingresos) > 1 else None
     actividad = await auditoria.recientes(usuario=usuario, limite=6)
     permisos = acceso.permisos_de(sesion["usuario"])
-    pendientes = [s for s in SECCIONES.values() if s.get("etapa") and s["permiso"] in permisos]
     tablero = await panel_pedidos.tablero(con_pedidos="pedidos" in permisos,
                                           con_productos="productos" in permisos)
     return _pagina(request, sesion, "inicio.html", "inicio", anterior=anterior, actividad=actividad,
-                   pendientes=pendientes, tablero=tablero, aviso_horas=config.RESERVA_AVISO_HORAS)
+                   tablero=tablero, aviso_horas=config.RESERVA_AVISO_HORAS)
 
 
 @router.get("/cuenta")
@@ -366,13 +355,10 @@ async def pagina_testimonios(request: Request):
 
 
 @router.get("/{clave}")
-async def seccion(request: Request, clave: str):
+async def seccion_inexistente(request: Request, clave: str):
+    """Cualquier otra dirección del panel: sin sesión lleva al ingreso antes de decir
+    si la sección existe; con sesión, no existe (404)."""
     sesion = await sesion_opcional(request)
     if sesion is None:
-        return _al_ingreso(request)        # antes de decir si la sección existe
-    datos = SECCIONES.get(clave)
-    if datos is None or not datos.get("etapa"):
-        raise HTTPException(status_code=404)
-    if datos["permiso"] not in acceso.permisos_de(sesion["usuario"]):
-        raise HTTPException(status_code=403)
-    return _pagina(request, sesion, "proximamente.html", clave, seccion=datos)
+        return _al_ingreso(request)
+    raise HTTPException(status_code=404)

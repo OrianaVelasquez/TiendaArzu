@@ -9,6 +9,7 @@ base real antes y después para comprobar que no cambió ni un documento.
 """
 
 import asyncio
+import base64
 import copy
 import hashlib
 import io
@@ -37,7 +38,8 @@ from PIL import Image  # noqa: E402
 
 import config  # noqa: E402
 from database import db  # noqa: E402
-from main import app  # noqa: E402
+from main import CABECERAS_PANEL, app  # noqa: E402
+from models.contenido import NosotrosDatos  # noqa: E402
 from security import hashear  # noqa: E402
 from servicios import acceso, contenido, medios, testimonios  # noqa: E402
 
@@ -87,6 +89,16 @@ def categorias(version, **por_clave):
     for c in lista:
         c.update(por_clave.get(c["clave"], {}))
     return {"categorias": lista, "version": version}
+
+
+def directivas(csp):
+    """«a b; c d» → {"a": ["b"], "c": ["d"]}"""
+    partes = [p.split() for p in csp.split(";") if p.strip()]
+    return {p[0]: p[1:] for p in partes}
+
+
+def hash_csp(script):
+    return "'sha256-" + base64.b64encode(hashlib.sha256(script.encode()).digest()).decode() + "'"
 
 
 def detalle(r):
@@ -548,6 +560,196 @@ async def main():
                                            "testimonio_desactivado", "testimonio_eliminado"} <= acciones, acciones)
         r = await c.get("/admin/no-existe")
         comprobar("una sección del panel que no existe → 404", r.status_code == 404)
+        r = await c.get("/admin")
+        comprobar("el inicio del panel ya no tiene el bloque de etapas", r.status_code == 200
+                  and "titulo-viene" not in r.text and "es-pendiente" not in r.text and "hilo__etapa" not in r.text)
+
+    async with cliente() as anonimo:
+        r = await anonimo.get("/admin/no-existe", follow_redirects=False)
+        comprobar("sin sesión, una dirección inexistente del panel lleva al ingreso (no revela qué existe)",
+                  r.status_code in (302, 303) and "/admin/ingresar" in r.headers.get("location", ""), r.status_code)
+
+    # ================================================== Vista previa: la política de la tienda, no la del panel
+    async with cliente() as c:
+        await ingresar(c, "duena_prueba", CLAVE_DUENA)
+        r = await c.get("/admin/portada/vista-previa")
+        csp = directivas(r.headers.get("content-security-policy", ""))
+        html = r.text
+        en_linea = [cuerpo for atributos, cuerpo in re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>", html, re.S)
+                    if "application/json" not in atributos]
+        permitidos = set(csp.get("script-src", []))
+        comprobar("vista previa: tiene scripts en línea (los de la tienda)", len(en_linea) >= 1, len(en_linea))
+        comprobar("…y cada uno está habilitado por su hash en la CSP (el navegador lo ejecuta)",
+                  all(hash_csp(x) in permitidos for x in en_linea), [hash_csp(x) for x in en_linea])
+        comprobar("…el script que marca la página con la clase «js» está entre ellos",
+                  any("classList.add(\"js\")" in x for x in en_linea))
+        externos = re.findall(r"<script[^>]*\bsrc=\"([^\"]+)\"", html)
+        comprobar("…los scripts con archivo son del mismo sitio y la CSP los permite",
+                  externos and all(s.startswith("/static/") for s in externos) and "'self'" in permitidos, externos)
+        estilos = re.findall(r'\bstyle="([^"]*)"', html)
+        comprobar("…tiene los atributos style de las animaciones (--i)", any("--i" in e for e in estilos), estilos[:3])
+        comprobar("…y la CSP los permite (style-src con 'unsafe-inline')", "'unsafe-inline'" in csp.get("style-src", []))
+        hojas = re.findall(r'<link rel="stylesheet"\s+href="([^"]+)"', html)
+        comprobar("…las hojas de estilo (propias y de Google Fonts) están permitidas",
+                  hojas and all(h.startswith("/static/") or h.startswith("https://fonts.googleapis.com/") for h in hojas)
+                  and "https://fonts.googleapis.com" in csp.get("style-src", [])
+                  and "https://fonts.gstatic.com" in csp.get("font-src", []), hojas)
+        imagenes = re.findall(r'<img[^>]*\bsrc="([^"]+)"', html)
+        comprobar("…las fotos son del mismo sitio o data: y la CSP las permite",
+                  imagenes and all(i.startswith("/") or i.startswith("data:") for i in imagenes)
+                  and {"'self'", "data:"} <= set(csp.get("img-src", [])), imagenes[:3])
+        comprobar("…el JS puede pedir los productos (connect-src 'self')", "'self'" in csp.get("connect-src", []))
+        comprobar("…sigue sin poder embeberse ni cargar plugins",
+                  csp.get("frame-ancestors") == ["'none'"] and csp.get("object-src") == ["'none'"]
+                  and csp.get("base-uri") == ["'none'"] and r.headers.get("x-frame-options") == "DENY")
+        comprobar("…y sigue sin caché y sin indexar", r.headers.get("cache-control") == "no-store"
+                  and "noindex" in r.headers.get("x-robots-tag", ""))
+        csp_panel = CABECERAS_PANEL["Content-Security-Policy"]
+        estricta = directivas(csp_panel)
+        comprobar("la CSP del panel sigue estricta (solo scripts propios, sin estilos en línea)",
+                  estricta["script-src"] == ["'self'"] and "'unsafe-inline'" not in estricta["style-src"])
+        for ruta in ("/admin", "/admin/portada", "/admin/productos", "/admin/marca", "/admin/imagenes",
+                     "/admin/portada/vista-previa/otra-cosa"):
+            r = await c.get(ruta)
+            comprobar(f"{ruta}: conserva la CSP estricta del panel",
+                      r.headers.get("content-security-policy") == csp_panel, r.status_code)
+    async with cliente(origen=None) as tienda:
+        r = await tienda.get("/")
+        comprobar("la tienda pública sigue igual (sin CSP propia)", "content-security-policy" not in r.headers)
+
+    # ================================================== Carrera: guardar contenido y mandar la foto a la papelera
+    async with cliente() as c:
+        csrf = await ingresar(c, "duena_prueba", CLAVE_DUENA)
+        h = {"X-CSRF-Token": csrf}
+        duena = await db.usuarios.find_one({"username": "duena_prueba"})
+        r = await c.post("/admin/api/medios", headers=h, content=foto((10, 200, 30)))
+        carrera = ObjectId(r.json()["medio"]["id"])
+
+        async def activar():
+            await db.medios.update_one({"_id": carrera}, {"$set": {"estado": "activo", "en_papelera_desde": None}})
+
+        async def en_papelera():
+            return (await db.medios.find_one({"_id": carrera}))["estado"] == "papelera"
+
+        def usa(documento, campo="datos"):
+            return carrera in set(contenido._refs((documento or {}).get(campo)))
+
+        validar_original = contenido._validar_fotos
+
+        async def papelera_entre_medio(guardado):
+            # Pasa el primer control y ENSEGUIDA la foto se va a la papelera (como si
+            # medios.a_papelera hubiera mirado los usos justo antes de que se escribiera)
+            await validar_original(guardado)
+            await db.medios.update_one({"_id": carrera}, {"$set": {"estado": "papelera",
+                                                                    "en_papelera_desde": medios.ahora()}})
+
+        # 1) guardar (sección ya guardada antes): se deshace
+        antes = await db.contenido.find_one({"_id": contenido._id("nosotros")})
+        ediciones = await db.auditoria.count_documents({"accion": "contenido_editado", "detalle.seccion": "nosotros"})
+        estado = await contenido.para_panel("nosotros")
+        contenido._validar_fotos = papelera_entre_medio
+        try:
+            r = await c.post("/admin/api/contenido/nosotros", headers=h,
+                             json={**estado["datos"], "foto": str(carrera), "version": estado["version"]})
+        finally:
+            contenido._validar_fotos = validar_original
+        despues = await db.contenido.find_one({"_id": contenido._id("nosotros")})
+        comprobar("guardar: si la foto se fue a la papelera entretanto → 409 foto_en_papelera",
+                  r.status_code == 409 and detalle(r).get("codigo") == "foto_en_papelera", r.text[:200])
+        comprobar("…la sección vuelve a como estaba y no apunta a esa foto",
+                  not usa(despues) and despues["datos"] == antes["datos"]
+                  and despues["actualizado_por"] == antes["actualizado_por"], despues.get("datos", {}).get("foto"))
+        comprobar("…y no queda registrado como guardado en la actividad",
+                  await db.auditoria.count_documents({"accion": "contenido_editado",
+                                                      "detalle.seccion": "nosotros"}) == ediciones)
+        await activar()
+
+        # 2) guardar por primera vez (sin documento): no queda nada guardado
+        await db.contenido.delete_one({"_id": contenido._id("contacto")})
+        contenido._validar_fotos = papelera_entre_medio
+        try:
+            r = await c.post("/admin/api/contenido/contacto", headers=h,
+                             json=defecto("contacto", foto=str(carrera), version=0))
+        finally:
+            contenido._validar_fotos = validar_original
+        comprobar("primer guardado: con la foto en la papelera entretanto → 409 y no queda el documento",
+                  r.status_code == 409 and await db.contenido.count_documents({"_id": contenido._id("contacto")}) == 0,
+                  r.text[:200])
+        await activar()
+
+        # 3) guardar el borrador de la portada: el borrador vuelve a como estaba
+        antes = await db.contenido.find_one({"_id": contenido._id("portada")})
+        estado = await contenido.para_panel("portada")
+        contenido._validar_fotos = papelera_entre_medio
+        try:
+            r = await c.post("/admin/api/contenido/portada", headers=h, json={
+                **estado["datos"], "fotos": [str(carrera), None, None], "version": estado["version"]})
+        finally:
+            contenido._validar_fotos = validar_original
+        despues = await db.contenido.find_one({"_id": contenido._id("portada")})
+        comprobar("borrador de la portada: 409 y el borrador vuelve a como estaba",
+                  r.status_code == 409 and not usa(despues, "borrador") and despues.get("borrador") == antes.get("borrador"),
+                  r.text[:200])
+        await activar()
+
+        # 4) publicar: vuelve a lo publicado antes y conserva el borrador
+        estado = await contenido.para_panel("portada")
+        r = await c.post("/admin/api/contenido/portada", headers=h, json={
+            **estado["datos"], "fotos": [str(carrera), None, None], "version": estado["version"]})
+        version = r.json()["seccion"]["version"]
+        antes = await db.contenido.find_one({"_id": contenido._id("portada")})
+        contenido._validar_fotos = papelera_entre_medio
+        try:
+            r = await c.post("/admin/api/contenido/portada/publicar", headers=h, json={"version": version})
+        finally:
+            contenido._validar_fotos = validar_original
+        despues = await db.contenido.find_one({"_id": contenido._id("portada")})
+        comprobar("publicar: si la foto se fue a la papelera entretanto → 409 foto_en_papelera",
+                  r.status_code == 409 and detalle(r).get("codigo") == "foto_en_papelera", r.text[:200])
+        comprobar("…lo publicado no apunta a esa foto y es lo de antes", not usa(despues)
+                  and despues["datos"] == antes["datos"] and despues.get("publicado") == antes.get("publicado"))
+        comprobar("…y el borrador se conserva para elegir otra foto", despues.get("borrador") == antes.get("borrador"))
+        await activar()
+        # Se deja la portada sin esa foto en el borrador para lo que sigue
+        r = await c.post("/admin/api/contenido/portada/descartar", headers=h, json={"version": despues["version"]})
+
+        # 5) Concurrencia real: guardar y mandar a la papelera a la vez, muchas veces.
+        #    Nunca pueden quedar las dos cosas: la sección usando la foto Y la foto en la papelera.
+        resultados_carrera = {"guardó": 0, "papelera": 0}
+        violaciones = 0
+        for vuelta in range(12):
+            await activar()
+            await db.contenido.update_one({"_id": contenido._id("nosotros")}, {"$set": {"datos.foto": None}})
+            estado = await contenido.para_panel("nosotros")
+            datos = NosotrosDatos(**{**estado["datos"], "foto": str(carrera), "version": estado["version"]}).model_dump()
+            guardado, tirada = await asyncio.gather(
+                contenido.guardar("nosotros", datos, estado["version"], usuario=duena),
+                medios.a_papelera(carrera, usuario="duena_prueba", usuario_id=duena["_id"]),
+                return_exceptions=True)
+            documento = await db.contenido.find_one({"_id": contenido._id("nosotros")})
+            if usa(documento) and await en_papelera():
+                violaciones += 1
+            resultados_carrera["guardó"] += not isinstance(guardado, Exception)
+            resultados_carrera["papelera"] += not isinstance(tirada, Exception)
+        comprobar("guardar y papelera a la vez (12 veces): nunca queda la sección usando una foto en la papelera",
+                  violaciones == 0, (violaciones, resultados_carrera))
+
+        violaciones = 0
+        for vuelta in range(8):
+            await activar()
+            estado = await contenido.para_panel("portada")
+            r = await c.post("/admin/api/contenido/portada", headers=h, json={
+                **estado["datos"], "fotos": [str(carrera), None, None], "version": estado["version"]})
+            version = r.json()["seccion"]["version"]
+            await asyncio.gather(contenido.publicar_portada(version, usuario=duena),
+                                 medios.a_papelera(carrera, usuario="duena_prueba", usuario_id=duena["_id"]),
+                                 return_exceptions=True)
+            documento = await db.contenido.find_one({"_id": contenido._id("portada")})
+            if (usa(documento) or usa(documento, "borrador")) and await en_papelera():
+                violaciones += 1
+        comprobar("publicar y papelera a la vez (8 veces): nunca queda la portada usando una foto en la papelera",
+                  violaciones == 0, violaciones)
+        await activar()
 
     # ================================================== La tienda sigue funcionando
     async with cliente(origen=None) as tienda:

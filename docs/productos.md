@@ -14,7 +14,9 @@ y lo registra en Actividad. El panel y la API usan el mismo servicio, así que s
 
 Desde la etapa D2 un producto puede tener **colores con su propio stock** (variantes) y hay una **paleta**
 de colores para elegirlos: está todo en [`docs/sistema-colores-variantes.md`](sistema-colores-variantes.md).
-La gestión de categorías llega más adelante.
+Las categorías son las seis fijas del modelo (`models/producto.py`): no se crean ni se borran. Su nombre, bajada,
+foto, orden y si aparecen en el menú se editan en el panel, en **Productos → Categorías**
+(ver [`docs/contenido.md`](contenido.md)).
 
 ## Gestión de productos
 

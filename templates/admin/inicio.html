@@ -149,24 +149,6 @@
 </section>
 {% endif %}
 
-{% if pendientes %}
-<section class="bloque" aria-labelledby="titulo-viene">
-  <h2 class="bloque__titulo" id="titulo-viene">Lo que viene</h2>
-  <p class="bloque__bajada">Las secciones se van sumando por etapas. Cada una aparece en el menú cuando está lista.</p>
-  <ol class="etapas" role="list">
-    {% for etapa, secciones in pendientes | groupby("etapa") %}
-    <li class="etapa">
-      <span class="etapa__letra" aria-label="Etapa {{ etapa }}">{{ etapa }}</span>
-      <ul class="etapa__secciones" role="list">
-        {% for sec in secciones %}
-        <li><span class="etapa__nombre">{{ sec.nombre }}</span> <span class="etapa__texto">{{ sec.texto }}</span></li>
-        {% endfor %}
-      </ul>
-    </li>
-    {% endfor %}
-  </ol>
-</section>
-{% endif %}
 
 <section class="bloque" aria-labelledby="titulo-actividad">
   <h2 class="bloque__titulo" id="titulo-actividad">Tu actividad reciente</h2>

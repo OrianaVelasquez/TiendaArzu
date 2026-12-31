@@ -72,7 +72,7 @@ se cambian con un commit revisado, no desde el panel.
 | Variable | Qué es |
 |---|---|
 | `MONGODB_URL` | Conexión a Atlas, con el usuario de Render. Secreta. |
-| `SECRET_KEY` | Firma de las sesiones del panel. Secreta. |
+| `SECRET_KEY` | Secreta. Firma los tokens de la API (`/auth/login`, `security.py`) y la huella de la IP del límite de pedidos (`servicios/limites.py`). **No** interviene en las sesiones del panel: son un token al azar guardado como hash en la base, así que cambiarla no cierra esas sesiones (sí invalida los tokens de la API y reinicia los contadores del límite). |
 | `MONGODB_DB` | Fijada en `render.yaml`: `arzu_staging`. Desde la etapa F no hay base por defecto: si falta o está vacía, el servidor se detiene al arrancar con el error «Falta la variable MONGODB_DB» en vez de usar `mi_tienda`. Lo mismo en la computadora propia (va en `.env`). |
 
 **Necesaria para confiar en el proxy configurado:**

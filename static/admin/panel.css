@@ -223,17 +223,6 @@ code {
   box-shadow: 0 0 0 4px var(--verde-claro);
 }
 
-/* Secciones que todavía no existen: cuenta y texto más tenues */
-.es-pendiente > .hilo__enlace { color: var(--cacao-suave); }
-.es-pendiente > .hilo__enlace::before { border-color: var(--hilo); }
-.es-pendiente.es-actual > .hilo__enlace { color: var(--cacao); }
-.hilo__etapa {
-  margin-left: auto;
-  font-size: var(--t-chico); font-weight: 400;
-  color: var(--cacao-suave);
-  white-space: nowrap;
-}
-
 .hilo__grupo-nombre {
   position: relative;
   display: block;
@@ -286,24 +275,6 @@ code {
 .acceso__texto { color: var(--cacao-suave); font-size: var(--t-sm); }
 .acceso:hover .acceso__nombre { color: var(--cacao); text-decoration-thickness: 2px; }
 
-/* Lo que viene: las etapas también son cuentas en un hilo */
-.etapas { list-style: none; margin: 1.25rem 0 0; padding: 0; position: relative; }
-.etapas::before {
-  content: ""; position: absolute; left: calc(0.9375rem - 1px); top: 1rem; bottom: 1rem;
-  width: 2px; background: var(--hilo); border-radius: 2px;
-}
-.etapa { position: relative; display: grid; grid-template-columns: 1.875rem 1fr; gap: 1rem; padding: 0.35rem 0 0.9rem; }
-.etapa__letra {
-  display: grid; place-items: center;
-  width: 1.875rem; height: 1.875rem; border-radius: 50%;
-  font: 600 0.8rem/1 var(--f-titulo);
-  letter-spacing: -0.02em;
-  background: var(--papel); border: 2px solid var(--hilo); color: var(--cacao);
-}
-.etapa__secciones { list-style: none; margin: 0; padding: 0.2rem 0 0; display: grid; gap: 0.35rem; }
-.etapa__nombre { font-weight: 700; }
-.etapa__texto { color: var(--cacao-suave); font-size: var(--t-sm); }
-
 /* Registro de actividad */
 .registro { list-style: none; margin: 1rem 0 0; padding: 0; }
 .registro__fila {
@@ -336,15 +307,6 @@ code {
   .tabla td:first-child { font-weight: 700; }
   .tabla__fecha, .tabla__desde { white-space: normal; }
 }
-
-/* Sección por venir */
-.proximo { display: flex; gap: 1rem; align-items: flex-start; }
-.proximo__cuenta {
-  flex: none; width: 1.25rem; height: 1.25rem; margin-top: 0.15rem; border-radius: 50%;
-  border: 2px dashed var(--hilo);
-}
-.proximo__titulo { font-weight: 700; }
-.proximo__texto { color: var(--cacao-suave); margin-top: 0.25rem; }
 
 /* ---------------------------------------------------------- Formularios */
 .formulario { display: grid; gap: 1.1rem; margin-top: 1.25rem; }

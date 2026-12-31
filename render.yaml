@@ -38,7 +38,9 @@ services:
       - key: MONGODB_DB
         value: arzu_staging
 
-      # --- Sesiones del panel -------------------------------------------------
+      # --- Clave del servidor ------------------------------------------------
+      # Firma los tokens de la API (/auth/login) y la huella de IP del límite de
+      # pedidos. Las sesiones del panel no la usan.
       # Clave nueva, larga y distinta de la de desarrollo.
       - key: SECRET_KEY
         sync: false

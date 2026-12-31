@@ -1,6 +1,10 @@
 import asyncio
+import base64
+import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
@@ -103,6 +107,41 @@ def _csp_panel() -> str:
     )
 
 
+def _hashes_scripts_tienda() -> str:
+    """Hashes CSP de los <script> en línea fijos de la plantilla base de la tienda.
+
+    Se calculan del archivo, así no se desactualizan si alguien cambia ese script.
+    Un script con Jinja adentro no es fijo: no se habilita (y las pruebas lo notan).
+    """
+    texto = (Path(__file__).resolve().parent / "templates" / "base.html").read_text(encoding="utf-8")
+    hashes = []
+    for cuerpo in re.findall(r"<script>(.*?)</script>", texto, flags=re.S):
+        if "{{" in cuerpo or "{%" in cuerpo:
+            continue
+        hashes.append("'sha256-" + base64.b64encode(hashlib.sha256(cuerpo.encode()).digest()).decode() + "'")
+    return " ".join(hashes)
+
+
+# La vista previa de la portada es una página de la TIENDA mostrada dentro del panel:
+# necesita lo que la tienda usa (su script en línea y los atributos style="--i/--c" de
+# animaciones y puntos de color). Esta política vale SOLO para esa ruta; el resto del
+# panel conserva la suya. Los estilos en línea no se pueden habilitar por hash porque
+# sus valores cambian (colores de cada producto); los scripts sí, uno por uno.
+RUTA_VISTA_PREVIA = "/admin/portada/vista-previa"
+
+
+def _csp_vista_previa() -> str:
+    fotos = almacenamiento.actual().origen_publico()
+    return (
+        f"default-src 'self'; script-src 'self' {_hashes_scripts_tienda()}; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+        f"img-src 'self' data:{' ' + fotos if fotos else ''}; connect-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )
+
+
+CSP_VISTA_PREVIA = _csp_vista_previa()
+
 CABECERAS_PANEL = {
     "Content-Security-Policy": _csp_panel(),
     "X-Frame-Options": "DENY",
@@ -120,6 +159,8 @@ async def cabeceras_panel(request: Request, call_next):
     ruta = request.url.path
     if ruta == "/admin" or ruta.startswith("/admin/"):
         respuesta.headers.update(CABECERAS_PANEL)
+        if ruta == RUTA_VISTA_PREVIA:
+            respuesta.headers["Content-Security-Policy"] = CSP_VISTA_PREVIA
     elif ruta.startswith("/static/admin/"):
         # El navegador revalida siempre (304 si no cambió): tras una
         # actualización el panel nunca queda corriendo código viejo.

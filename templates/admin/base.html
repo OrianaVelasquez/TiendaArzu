@@ -1,10 +1,9 @@
 {% macro cuenta_nav(item, activa, hijos=[]) -%}
 {% set actual = item.clave == activa %}
 {% set rama = actual or (hijos | selectattr("clave", "equalto", activa) | list) %}
-<li class="hilo__cuenta {% if actual %}es-actual{% endif %} {% if rama %}en-rama{% endif %} {% if item.etapa %}es-pendiente{% endif %}">
+<li class="hilo__cuenta {% if actual %}es-actual{% endif %} {% if rama %}en-rama{% endif %}">
   <a class="hilo__enlace" href="{{ item.url or '/admin/' ~ item.clave }}" {% if actual %}aria-current="page"{% endif %}>
     <span class="hilo__nombre">{{ item.nombre }}</span>
-    {% if item.etapa %}<span class="hilo__etapa">etapa {{ item.etapa }}</span>{% endif %}
   </a>
   {% if hijos %}
   <ol class="hilo__sub" role="list">
