@@ -12,7 +12,7 @@ import os
 import re
 import sys
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE = f"arzu_pruebas_{uuid.uuid4().hex[:8]}"
@@ -23,6 +23,8 @@ os.environ["PEDIDOS_POR_IP_15_MIN"] = os.environ["PEDIDOS_POR_IP_DIA"] = "100000
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
+import jwt  # noqa: E402
+from bson import ObjectId  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 import config  # noqa: E402
@@ -30,7 +32,7 @@ from database import db  # noqa: E402
 from main import app  # noqa: E402
 from models.usuario import CambioPassword, Usuario  # noqa: E402
 from panel import api as panel_api, paginas as panel_paginas  # noqa: E402
-from security import hashear  # noqa: E402
+from security import ALGORITHM, SECRET_KEY, crear_token, hashear  # noqa: E402
 from servicios import acceso  # noqa: E402
 
 assert db.name == BASE and BASE != "mi_tienda"
@@ -369,7 +371,11 @@ async def main():
                 sin_inline = False
         comprobar("las páginas del panel no tienen scripts ni estilos en línea (cumplen la CSP)", sin_inline)
         r = await c1.get("/")
-        comprobar("la tienda pública no recibe las cabeceras del panel", "content-security-policy" not in r.headers)
+        comprobar("la tienda pública no recibe las cabeceras del panel",
+                  r.headers.get("content-security-policy") != csp and r.headers.get("cache-control") != "no-store")
+
+    # ------------------------------------------------------------ tokens de la API (auditoría B2)
+    await probar_tokens_api(duena_id, nueva)
 
     # ------------------------------------------------------------ tienda intacta y registros
     async with cliente("10.0.5.1") as c:
@@ -386,6 +392,122 @@ async def main():
     comprobar("las sesiones vencidas las borra MongoDB solo (índice TTL)",
               indices_s.get("vence_sola", {}).get("expireAfterSeconds") == 0)
     comprobar("los usuarios no se pueden repetir (índice único)", indices_u.get("usuario_unico", {}).get("unique"))
+
+
+def token_a_mano(usuario, emitido, **extra):
+    """Un token firmado como los de la API, con la fecha de emisión elegida."""
+    datos = {"sub": usuario, "iat": int(emitido.timestamp()),
+             "exp": datetime.now(timezone.utc) + timedelta(minutes=30), **extra}
+    return {"Authorization": f"Bearer {jwt.encode(datos, SECRET_KEY, algorithm=ALGORITHM)}"}
+
+
+async def login_api(c, usuario, password):
+    r = await c.post("/auth/login", data={"username": usuario, "password": password},
+                     headers={"User-Agent": "cliente-api-prueba"})
+    token = r.json().get("access_token") if r.status_code == 200 else None
+    return r, ({"Authorization": f"Bearer {token}"} if token else {}), token
+
+
+async def probar_tokens_api(duena_id, clave):
+    await db.intentos_acceso.delete_many({})
+    # Las secciones anteriores cambiaron la contraseña y cerraron sesiones recién:
+    # se llevan esos cortes una hora atrás para poder probar tokens "de hace 5 minutos".
+    await db.usuarios.update_one({"_id": duena_id}, {
+        "$set": {"password_cambiada": datetime.now(timezone.utc) - timedelta(hours=1)},
+        "$unset": {"tokens_desde": ""}})
+    async with cliente("10.0.6.1") as panel, cliente("10.0.6.2") as api:
+        await ingresar(panel, "duena_prueba", clave)
+        h = {"X-CSRF-Token": await csrf_de(panel)}
+
+        # --- el token queda registrado como sesión -------------------------------------
+        r, auth1, token1 = await login_api(api, "duena_prueba", clave)
+        datos = jwt.decode(token1, SECRET_KEY, algorithms=[ALGORITHM])
+        sid = datos.get("sid")
+        registro = await db.sesiones.find_one({"_id": ObjectId(sid)}) if sid and ObjectId.is_valid(sid) else None
+        comprobar("API: el login devuelve un token con el id de su sesión (sid)",
+                  r.status_code == 200 and registro is not None, r.text)
+        comprobar("…la sesión es de tipo api, de la cuenta, sin CSRF y vence con el token",
+                  registro and registro["tipo"] == "api" and registro["usuario_id"] == duena_id
+                  and "csrf" not in registro and abs(registro["expira"].timestamp() - datos["exp"]) < 2, registro)
+        comprobar("…el token funciona", (await api.get("/pedidos/", headers=auth1)).status_code == 200)
+        comprobar("…el token no se guarda en la base (ni el token ni su sid como hash)",
+                  token1 not in json.dumps(registro, default=str)
+                  and registro["token_hash"] not in (acceso.hash_token(token1), acceso.hash_token(sid)))
+        lista = (await panel.get("/admin/api/cuenta/sesiones")).json()
+        de_api = [s for s in lista if s["id"] == sid]
+        comprobar("Mi cuenta: el token aparece en Sesiones abiertas, marcado como api y no como el actual",
+                  len(de_api) == 1 and de_api[0]["tipo"] == "api" and not de_api[0]["actual"]
+                  and all(s["tipo"] == "panel" for s in lista if s["id"] != sid), lista)
+
+        # --- una sesión de la API nunca sirve como cookie del panel ------------------------
+        comprobar("ni el token ni su sid sirven como cookie del panel",
+                  await acceso.sesion_valida(token1) is None and await acceso.sesion_valida(sid) is None)
+        await db.sesiones.insert_one({**{k: v for k, v in registro.items() if k != "_id"},
+                                      "token_hash": acceso.hash_token("valor-conocido-de-prueba")})
+        comprobar("aunque alguien conociera el valor de su hash, una sesión api no abre el panel",
+                  await acceso.sesion_valida("valor-conocido-de-prueba") is None)
+        await db.sesiones.delete_one({"token_hash": acceso.hash_token("valor-conocido-de-prueba")})
+        sesion_panel = await db.sesiones.find_one({"usuario_id": duena_id, "tipo": {"$exists": False}})
+        comprobar("un token con el sid de una sesión del panel no sirve",
+                  (await api.get("/pedidos/", headers=token_a_mano("duena_prueba", datetime.now(timezone.utc),
+                                                                   sid=str(sesion_panel["_id"])))).status_code == 401)
+        for nombre, valor in [("inventado", str(ObjectId())), ("que no es un id", "no-es-un-id"), ("numérico", 123)]:
+            r = await api.get("/pedidos/", headers=token_a_mano("duena_prueba", datetime.now(timezone.utc), sid=valor))
+            comprobar(f"un token con sid {nombre} → 401", r.status_code == 401, r.status_code)
+
+        # --- el permiso sigue saliendo del rol, no del token ------------------------------
+        r, auth_editor, token_editor = await login_api(api, "editor_prueba", CLAVE_EDITOR)
+        comprobar("editor: también recibe un token registrado, pero sin permiso de pedidos → 403",
+                  r.status_code == 200 and (await api.get("/pedidos/", headers=auth_editor)).status_code == 403)
+        sid_editor = jwt.decode(token_editor, SECRET_KEY, algorithms=[ALGORITHM])["sid"]
+        comprobar("un token de la dueña con el sid de la sesión del editor no sirve",
+                  (await api.get("/pedidos/", headers=token_a_mano("duena_prueba", datetime.now(timezone.utc),
+                                                                   sid=sid_editor))).status_code == 401)
+
+        # --- revocación individual ---------------------------------------------------------
+        r, auth2, _ = await login_api(api, "duena_prueba", clave)
+        r = await panel.delete(f"/admin/api/cuenta/sesiones/{sid}", headers=h)
+        comprobar("Mi cuenta: cerrar la sesión del token → 200", r.status_code == 200, r.text)
+        comprobar("…ese token deja de funcionar al instante", (await api.get("/pedidos/", headers=auth1)).status_code == 401)
+        comprobar("…los demás tokens siguen", (await api.get("/pedidos/", headers=auth2)).status_code == 200)
+
+        # --- vencimiento del registro --------------------------------------------------------
+        sid2 = jwt.decode(auth2["Authorization"][7:], SECRET_KEY, algorithms=[ALGORITHM])["sid"]
+        await db.sesiones.update_one({"_id": ObjectId(sid2)},
+                                     {"$set": {"expira": datetime.now(timezone.utc) - timedelta(seconds=1)}})
+        comprobar("un token cuya sesión venció → 401 y la sesión se borra",
+                  (await api.get("/pedidos/", headers=auth2)).status_code == 401
+                  and await db.sesiones.find_one({"_id": ObjectId(sid2)}) is None)
+
+        # --- revocación global: "Cerrar las demás sesiones" -------------------------------------
+        _, auth3, _ = await login_api(api, "duena_prueba", clave)
+        _, auth4, _ = await login_api(api, "duena_prueba", clave)
+        anterior = token_a_mano("duena_prueba", datetime.now(timezone.utc) - timedelta(minutes=5))
+        comprobar("compatibilidad: un token anterior al registro (sin sid) sigue funcionando",
+                  (await api.get("/pedidos/", headers=anterior)).status_code == 200)
+        r = await panel.post("/admin/api/cuenta/sesiones/cerrar-otras", headers=h)
+        comprobar("cerrar las demás sesiones también cuenta los tokens", r.status_code == 200 and r.json()["cerradas"] >= 2, r.text)
+        codigos = [(await api.get("/pedidos/", headers=a)).status_code for a in (auth3, auth4)]
+        comprobar("…los tokens registrados dejan de funcionar", codigos == [401, 401], codigos)
+        comprobar("…y también los anteriores al registro (sin sid)",
+                  (await api.get("/pedidos/", headers=anterior)).status_code == 401)
+        comprobar("…la sesión actual del panel sigue", (await panel.get("/admin/api/sesion")).status_code == 200)
+        comprobar("…los tokens del editor no se tocan", (await api.get("/productos/", headers=auth_editor)).status_code == 200
+                  and await db.sesiones.find_one({"_id": ObjectId(sid_editor)}) is not None)
+        comprobar("un token sin sid emitido después del corte funciona (no se rompe ningún cliente)",
+                  (await api.get("/pedidos/", headers={"Authorization": f"Bearer {crear_token('duena_prueba')}"})).status_code == 200)
+        _, auth5, _ = await login_api(api, "duena_prueba", clave)
+        comprobar("un login nuevo después del corte funciona", (await api.get("/pedidos/", headers=auth5)).status_code == 200)
+
+        # --- cambiar la contraseña cierra los tokens --------------------------------------------
+        nueva = "Aros de Plata Martillada 2027"
+        r = await panel.post("/admin/api/cuenta/password", headers=h, json={"actual": clave, "nueva": nueva, "repetir": nueva})
+        comprobar("cambio de contraseña → borra también las sesiones de la API",
+                  r.status_code == 200 and await db.sesiones.count_documents({"usuario_id": duena_id, "tipo": "api"}) == 0, r.text)
+        comprobar("…y el token deja de funcionar", (await api.get("/pedidos/", headers=auth5)).status_code == 401)
+        eventos = json.dumps(await db.auditoria.find({"origen": "api"}).to_list(), default=str)
+        comprobar("la actividad registra los ingresos por la API sin guardar tokens ni contraseñas",
+                  "ingreso" in eventos and token1 not in eventos and clave not in eventos and nueva not in eventos)
 
 
 async def limpiar():

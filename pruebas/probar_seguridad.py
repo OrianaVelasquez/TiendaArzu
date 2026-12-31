@@ -7,6 +7,8 @@
    cualquier uso: así se comprueba que cancelan antes de tocar nada.
 3. Límite de pedidos nuevos por IP en POST /checkout/pedidos.
 4. POST /pedidos/ retirada (410).
+5. Auditoría B1 y B4: documentación de la API cerrada en producción y
+   cabeceras de seguridad en toda la tienda pública.
 
 Lo que usa MongoDB va a una base DESCARTABLE en el mismo cluster (nunca
 "mi_tienda"): se crea al empezar y se elimina al terminar.
@@ -15,9 +17,13 @@ Lo que usa MongoDB va a una base DESCARTABLE en el mismo cluster (nunca
 """
 
 import asyncio
+import base64
 import builtins
 import contextlib
+import hashlib
 import io
+import json
+import re
 import os
 import shutil
 import subprocess
@@ -391,6 +397,142 @@ async def probar_pedidos():
     comprobar("al día siguiente vuelve a poder comprar", True)
 
 
+# =================================================================== 5. Auditoría B1 y B4
+RUTAS_DOCUMENTACION = ["/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"]
+
+# Se ejecuta en otro proceso con ENTORNO=produccion (la configuración se lee al
+# importar). MONGODB_URL apunta a un servidor que no existe y la base es
+# descartable: estas rutas no usan MongoDB y nada se conecta.
+SCRIPT_PRODUCCION = r"""
+import asyncio, json, httpx
+import main
+async def revisar():
+    salida = {"rutas_app": sorted(getattr(r, "path", "") for r in main.app.routes)}
+    transporte = httpx.ASGITransport(app=main.app)
+    async with httpx.AsyncClient(transport=transporte, base_url="http://prueba") as c:
+        for ruta in %s:
+            for metodo in ("GET", "HEAD", "POST"):
+                r = await c.request(metodo, ruta)
+                salida[metodo + " " + ruta] = [r.status_code, r.headers.get("x-content-type-options"),
+                                               r.headers.get("x-frame-options")]
+        r = await c.get("/docs/")
+        salida["GET /docs/"] = [r.status_code]
+        r = await c.get("/openapi.json?format=json")
+        salida["GET /openapi.json?"] = [r.status_code]
+        # La API de la tienda sigue ahí (respuestas que no necesitan la base)
+        salida["api"] = [(await c.get("/pedidos/")).status_code, (await c.post("/auth/login")).status_code]
+    print("RESULTADO" + json.dumps(salida))
+asyncio.run(revisar())
+"""
+
+
+def probar_documentacion_produccion():
+    entorno = {k: v for k, v in os.environ.items() if k not in ("RENDER",)}
+    entorno.update({"ENTORNO": "produccion", "MONGODB_DB": f"{BASE}_prod",
+                    "MONGODB_URL": "mongodb://127.0.0.1:9/?serverSelectionTimeoutMS=200",
+                    "PYTHONPATH": str(RAIZ)})
+    r = subprocess.run([sys.executable, "-c", SCRIPT_PRODUCCION % json.dumps(RUTAS_DOCUMENTACION)], cwd=RAIZ,
+                       env=entorno, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    linea = next((l for l in r.stdout.splitlines() if l.startswith("RESULTADO")), None)
+    comprobar("producción: la aplicación arranca para revisar la documentación", linea is not None, r.stderr[-400:])
+    if linea is None:
+        return
+    salida = json.loads(linea[len("RESULTADO"):])
+    comprobar("producción: /docs, /redoc, /openapi.json y oauth2-redirect no están registradas",
+              not set(RUTAS_DOCUMENTACION) & set(salida["rutas_app"]), salida["rutas_app"])
+    for ruta in RUTAS_DOCUMENTACION:
+        for metodo in ("GET", "HEAD", "POST"):
+            codigo = salida[f"{metodo} {ruta}"][0]
+            comprobar(f"producción: {metodo} {ruta} → 404", codigo == 404, codigo)
+    comprobar("producción: tampoco con barra final ni parámetros",
+              salida["GET /docs/"][0] == 404 and salida["GET /openapi.json?"][0] == 404, salida)
+    comprobar("producción: la respuesta 404 lleva las cabeceras de la tienda",
+              salida["GET /docs"][1:] == ["nosniff", "DENY"], salida["GET /docs"])
+    comprobar("producción: la API sigue funcionando (GET /pedidos/ 401, login sin datos 422)",
+              salida["api"] == [401, 422], salida["api"])
+
+
+def directivas(csp):
+    return {p.split()[0]: p.split()[1:] for p in (x.strip() for x in csp.split(";")) if p}
+
+
+async def probar_cabeceras_tienda():
+    from main import CABECERAS_PANEL, CSP_TIENDA, CSP_VISTA_PREVIA
+    # --- B1 en desarrollo: la documentación sigue disponible -----------------------------
+    comprobar("desarrollo: el entorno de las pruebas no es producción", not config.EN_PRODUCCION)
+    async with cliente("203.0.113.50") as c:
+        r = await c.get("/openapi.json")
+        comprobar("desarrollo: /openapi.json responde y describe la API",
+                  r.status_code == 200 and "/checkout/pedidos" in r.json()["paths"], r.status_code)
+        for ruta in ("/docs", "/redoc"):
+            r = await c.get(ruta)
+            comprobar(f"desarrollo: {ruta} sigue disponible", r.status_code == 200 and "text/html" in r.headers["content-type"])
+            comprobar(f"desarrollo: {ruta} no recibe la CSP de la tienda (carga su código de un CDN)",
+                      "content-security-policy" not in r.headers and r.headers.get("x-content-type-options") == "nosniff")
+
+        # --- B4: cabeceras en toda la tienda pública ------------------------------------------
+        esperadas = {"x-frame-options": "DENY", "x-content-type-options": "nosniff",
+                     "referrer-policy": "strict-origin-when-cross-origin", "content-security-policy": CSP_TIENDA}
+        paginas = ["/", "/productos-tienda", "/carrito", "/checkout", "/contacto", "/nosotros"]
+        otras = [("GET", "/productos/"), ("GET", "/static/js/app.js"), ("GET", "/static/css/base.css"),
+                 ("GET", "/no-existe"), ("POST", "/checkout/pedidos"), ("GET", "/pedidos/"),
+                 ("GET", "/static/admin/panel.css")]
+        for ruta in paginas:
+            r = await c.get(ruta)
+            faltan = {k: r.headers.get(k) for k, v in esperadas.items() if r.headers.get(k) != v}
+            comprobar(f"{ruta}: anti-clickjacking, nosniff, Referrer-Policy y CSP de la tienda",
+                      r.status_code == 200 and not faltan, (r.status_code, faltan))
+            comprobar(f"{ruta}: Permissions-Policy cierra cámara, micrófono, ubicación y pagos",
+                      all(f"{x}=()" in r.headers.get("permissions-policy", "")
+                          for x in ("camera", "microphone", "geolocation", "payment")))
+            html = r.text
+            # Lo que la CSP permitiría: scripts propios o con su hash; nada de manejadores en línea
+            en_linea = [s for s in re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>", html, flags=re.S)
+                        if "application/json" not in s[0]]
+            hashes = {"'sha256-" + base64.b64encode(hashlib.sha256(s[1].encode()).digest()).decode() + "'"
+                      for s in en_linea}
+            permitidos = set(directivas(CSP_TIENDA)["script-src"])
+            comprobar(f"{ruta}: cada script en línea tiene su hash en la CSP", hashes <= permitidos, hashes - permitidos)
+            externos = [s for s in re.findall(r"<script[^>]*\bsrc=\"([^\"]+)\"", html) if not s.startswith("/")]
+            comprobar(f"{ruta}: sin scripts de otros sitios ni manejadores en línea",
+                      not externos and not re.search(r"\son[a-z]+=", html), externos)
+            hojas = re.findall(r"<link[^>]*rel=\"stylesheet\"[^>]*href=\"([^\"]+)\"", html)
+            comprobar(f"{ruta}: sus hojas de estilo están permitidas",
+                      all(h.startswith("/") or h.startswith("https://fonts.googleapis.com/") for h in hojas), hojas)
+        for metodo, ruta in otras:
+            r = await c.request(metodo, ruta, json={} if metodo == "POST" else None)
+            faltan = {k: r.headers.get(k) for k in ("x-frame-options", "x-content-type-options")
+                      if r.headers.get(k) != esperadas[k]}
+            comprobar(f"{metodo} {ruta} ({r.status_code}): también lleva nosniff y anti-clickjacking", not faltan, faltan)
+        r = await c.get("/static/admin/panel.css")
+        comprobar("los archivos del panel siguen revalidándose (no-cache)", r.headers.get("cache-control") == "no-cache")
+
+        d = directivas(CSP_TIENDA)
+        comprobar("CSP de la tienda: frame-ancestors 'none', object-src 'none', base-uri 'none'",
+                  d["frame-ancestors"] == ["'none'"] and d["object-src"] == ["'none'"] and d["base-uri"] == ["'none'"])
+        comprobar("CSP de la tienda: scripts sin 'unsafe-inline' ni 'unsafe-eval'",
+                  not {"'unsafe-inline'", "'unsafe-eval'", "*"} & set(d["script-src"]))
+        comprobar("CSP de la tienda: fetch y formularios solo al propio sitio",
+                  d["connect-src"] == ["'self'"] and d["form-action"] == ["'self'"])
+
+        # --- El panel y la vista previa conservan sus políticas -----------------------------
+        for ruta in ("/admin", "/admin/ingresar", "/admin/api/cuenta"):
+            r = await c.get(ruta)
+            comprobar(f"{ruta}: conserva la CSP estricta del panel (no la de la tienda)",
+                      r.headers.get("content-security-policy") == CABECERAS_PANEL["Content-Security-Policy"]
+                      and r.headers.get("cache-control") == "no-store", r.headers.get("content-security-policy"))
+        r = await c.get("/admin/portada/vista-previa")
+        comprobar("la vista previa de la portada conserva su CSP (igual a la de la tienda)",
+                  r.headers.get("content-security-policy") == CSP_VISTA_PREVIA == CSP_TIENDA
+                  and r.headers.get("x-frame-options") == "DENY")
+
+
+async def probar_asincronas():
+    # Un solo bucle de eventos: el cliente de MongoDB queda atado al primero que lo usa
+    await probar_pedidos()
+    await probar_cabeceras_tienda()
+
+
 async def limpiar():
     from pymongo import AsyncMongoClient
     otro = AsyncMongoClient(os.environ["MONGODB_URL"])
@@ -403,7 +545,8 @@ async def limpiar():
 try:
     probar_seleccion_de_base()
     probar_herramientas()
-    asyncio.run(probar_pedidos())
+    probar_documentacion_produccion()
+    asyncio.run(probar_asincronas())
 finally:
     # Siempre se borra la base descartable, aunque una prueba falle
     borrada, real = asyncio.run(limpiar())

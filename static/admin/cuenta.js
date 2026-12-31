@@ -101,7 +101,7 @@ async function cargarSesiones() {
     const sesiones = await api("/admin/api/cuenta/sesiones");
     listaSesiones.replaceChildren(...sesiones.map((s) => {
       const fila = el("li", { class: "sesion" },
-        el("p", { class: "sesion__equipo" }, equipo(s.agente),
+        el("p", { class: "sesion__equipo" }, s.tipo === "api" ? "Token de la API" : equipo(s.agente),
           s.actual ? el("span", { class: "sesion__actual", text: "Este dispositivo" }) : null),
         el("p", { class: "sesion__datos", text: `Último uso: ${fecha(s.ultima_actividad)}${s.ip ? `, desde ${s.ip}` : ""}` }),
       );

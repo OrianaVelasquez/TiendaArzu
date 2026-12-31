@@ -38,7 +38,7 @@ from PIL import Image  # noqa: E402
 
 import config  # noqa: E402
 from database import db  # noqa: E402
-from main import CABECERAS_PANEL, app  # noqa: E402
+from main import CABECERAS_PANEL, CSP_VISTA_PREVIA, app  # noqa: E402
 from models.contenido import NosotrosDatos  # noqa: E402
 from security import hashear  # noqa: E402
 from servicios import acceso, contenido, medios, testimonios  # noqa: E402
@@ -615,7 +615,9 @@ async def main():
                       r.headers.get("content-security-policy") == csp_panel, r.status_code)
     async with cliente(origen=None) as tienda:
         r = await tienda.get("/")
-        comprobar("la tienda pública sigue igual (sin CSP propia)", "content-security-policy" not in r.headers)
+        comprobar("la tienda pública usa la misma CSP que la vista previa (y no la del panel)",
+                  r.headers.get("content-security-policy") == CSP_VISTA_PREVIA
+                  and r.headers.get("content-security-policy") != CABECERAS_PANEL["Content-Security-Policy"])
 
     # ================================================== Carrera: guardar contenido y mandar la foto a la papelera
     async with cliente() as c:

@@ -35,7 +35,12 @@ pendiente_pago ──► pagado ──► preparando ──► despachado ──
 - Una transición que no está permitida responde **409**.
 
 El cambio de estado se hace desde el panel (ver «Panel de pedidos») o con
-`PATCH /pedidos/{id o número}/estado` (token de `/docs`) y un cuerpo `{"estado": "...", "motivo": "..."}`.
+`PATCH /pedidos/{id o número}/estado` (token de `POST /auth/login`) y un cuerpo `{"estado": "...", "motivo": "..."}`.
+
+Cada token de la API queda registrado como sesión: aparece en «Mi cuenta → Sesiones
+abiertas» como «Token de la API», se puede cerrar uno por uno, y «Cerrar las demás
+sesiones» o cambiar la contraseña los invalida al instante. `/docs`, `/redoc` y
+`/openapi.json` existen solo en desarrollo; en producción responden 404.
 
 ## Stock
 
@@ -94,8 +99,8 @@ para el límite de pedidos por IP (ver más abajo).
 | Método y ruta | Acceso | Qué hace |
 |---|---|---|
 | `POST /pedidos/` | Retirada | Responde **410** sin crear nada. Se compra con `POST /checkout/pedidos`. |
-| `GET /pedidos/?estado=...` | Admin | Lista pedidos, más nuevos primero. |
-| `GET /pedidos/{id o número}` | Admin | Un pedido, por id de Mongo o por `ARZ-000001`. |
+| `GET /pedidos/?estado=&pagina=&limite=` | Admin | Pedidos de esta tienda, más nuevos primero, de a `limite` (50 por defecto, máximo 100). Devuelve un **resumen** por pedido (`_id`, `numero`, `creado`, `estado`, `cliente`, `unidades`, `total`, `entrega`, `total_pendiente`), sin datos de contacto ni dirección. El total va en la cabecera `X-Total-Count`. |
+| `GET /pedidos/{id o número}` | Admin | Un pedido completo de esta tienda, por id de Mongo, `ARZ-000001` o `1`. |
 | `PATCH /pedidos/{id o número}/estado` | Admin | Cambia el estado. Responde `{pedido, cambio}`. |
 | `POST /checkout/pedidos` | Público, con límite por IP | Checkout de la etapa 2: datos obligatorios y entrega. Ver `docs/checkout.md`. |
 

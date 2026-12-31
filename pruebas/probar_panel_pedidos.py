@@ -733,6 +733,7 @@ async def main():
         comprobar("API: la dueña puede listar y ver pedidos",
                   (await tienda.get("/pedidos/", headers={"Authorization": f"Bearer {duena}"})).status_code == 200
                   and (await tienda.get(f"/pedidos/{n6}", headers={"Authorization": f"Bearer {duena}"})).status_code == 200)
+        await probar_listado_api(tienda, {"Authorization": f"Bearer {duena}"})
         r = await patch(duena)
         p6 = await pedido(n6)
         comprobar("API: la dueña cancela por PATCH → 200 y el stock vuelve",
@@ -811,6 +812,94 @@ async def main():
     huella_despues = await huella_real()
     comprobar("la base real (mi_tienda) no cambió ni un documento", huella_antes == huella_despues and huella_antes,
               [k for k in huella_antes if huella_antes.get(k) != huella_despues.get(k)])
+
+
+CAMPOS_RESUMEN = {"_id", "numero", "creado", "estado", "cliente", "unidades", "total", "entrega", "total_pendiente"}
+
+
+async def probar_listado_api(c, auth):
+    """Auditoría B3: GET /pedidos/ paginado, de esta tienda y sin datos personales."""
+    de_esta = {"$or": [{"tienda_id": config.TIENDA_ID}, {"tienda_id": {"$exists": False}}]}
+    # Pedidos de relleno (datos inventados) para tener varias páginas; se borran al final
+    momento = datetime.now(timezone.utc) - timedelta(days=30)
+    relleno = await db.pedidos.insert_many(
+        [{"numero": f"ARZ-{800 + i:06d}", "creado": momento, "estado": "pagado", "total": 1000,
+          "comprador": {"nombre": f"Relleno {i}", "telefono": "351 234 5678", "email": "prueba@ejemplo.com"},
+          "items": [{"cantidad": 1}], "notas_internas": "nota privada", "historial": [],
+          **({"tienda_id": config.TIENDA_ID} if i % 2 else {})} for i in range(70)]
+        + [{"numero": f"ARZ-{900 + i:06d}", "tienda_id": "otra", "creado": momento, "estado": "pagado", "total": 1,
+            "comprador": {"nombre": "Ajeno"}, "items": [], "historial": []} for i in range(5)])
+    total = await db.pedidos.count_documents(de_esta)
+    ajenos = {p["numero"] for p in await db.pedidos.find({"tienda_id": {"$nin": [config.TIENDA_ID], "$exists": True}}).to_list()}
+    comprobar("(datos) hay pedidos de otra tienda y más de una página de 50",
+              {"ARZ-000091", "ARZ-000707"} <= ajenos and total > 50, (ajenos, total))
+
+    r = await c.get("/pedidos/", headers=auth)
+    lista = r.json()
+    comprobar("listado: sigue siendo una lista, de a 50 por defecto",
+              r.status_code == 200 and isinstance(lista, list) and len(lista) == 50, len(lista))
+    comprobar("listado: el total y la página van en cabeceras",
+              (r.headers.get("x-total-count"), r.headers.get("x-pagina"), r.headers.get("x-limite")) == (str(total), "1", "50"),
+              dict(r.headers))
+    comprobar("listado: no se guarda en caché", r.headers.get("cache-control") == "no-store")
+    comprobar("listado: cada pedido trae solo el resumen", all(set(p) == CAMPOS_RESUMEN for p in lista),
+              [sorted(set(p) ^ CAMPOS_RESUMEN) for p in lista if set(p) != CAMPOS_RESUMEN][:2])
+    texto = json.dumps(lista)
+    sensibles = ["351 234 5678", "prueba@ejemplo.com", "30123456", "telefono", "email", "dni", "direccion",
+                 "notas_internas", "historial", "correos", "clave_idempotencia", "comprador", "items"]
+    comprobar("listado: sin teléfono, correo, DNI, dirección, notas, historial ni correos",
+              not [s for s in sensibles if s in texto], [s for s in sensibles if s in texto])
+
+    # Recorrer todas las páginas de a 100 (el máximo)
+    vistos, pagina = [], 1
+    while True:
+        r = await c.get(f"/pedidos/?limite=100&pagina={pagina}", headers=auth)
+        if r.status_code != 200 or not r.json():
+            break
+        vistos += r.json()
+        pagina += 1
+    numeros = [p["numero"] for p in vistos]
+    comprobar("paginación: recorriendo las páginas salen todos, sin repetir", len(vistos) == total == len({p["_id"] for p in vistos}),
+              (len(vistos), total))
+    comprobar("paginación: del más nuevo al más viejo", [p["_id"] for p in vistos] == sorted((p["_id"] for p in vistos), reverse=True))
+    comprobar("aislamiento: ningún pedido de otra tienda en el listado", not ajenos & set(numeros), ajenos & set(numeros))
+    comprobar("aislamiento: los pedidos anteriores al panel (sin tienda_id) sí están", "ARZ-000090" in numeros)
+    r = await c.get(f"/pedidos/?limite=100&pagina={pagina + 5}", headers=auth)
+    comprobar("una página que no existe → lista vacía con el total", r.status_code == 200 and r.json() == []
+              and r.headers.get("x-total-count") == str(total))
+    resumen = next(p for p in vistos if p["numero"] == "ARZ-000090")
+    comprobar("el resumen trae nombre, unidades, total y estado",
+              resumen["cliente"] == "Pedido Migrado" and resumen["unidades"] == 1 and resumen["total"] == 9000
+              and resumen["estado"] == (await pedido("ARZ-000090"))["estado"], resumen)
+
+    pagados = await db.pedidos.count_documents({"$and": [de_esta, {"estado": "pagado"}]})
+    r = await c.get("/pedidos/?estado=pagado&limite=100", headers=auth)
+    comprobar("filtro por estado: solo ese estado, de esta tienda, con su total",
+              r.status_code == 200 and all(p["estado"] == "pagado" for p in r.json())
+              and r.headers.get("x-total-count") == str(pagados) and "ARZ-000707" not in json.dumps(r.json()), r.text[:200])
+    for nombre, consulta in [("límite 0", "limite=0"), ("límite 101", "limite=101"), ("página 0", "pagina=0"),
+                             ("límite no numérico", "limite=todos"), ("estado demasiado largo", "estado=" + "x" * 31)]:
+        r = await c.get(f"/pedidos/?{consulta}", headers=auth)
+        comprobar(f"listado con {nombre} → 422", r.status_code == 422, r.status_code)
+
+    # --- detalle y cambio de estado: tampoco alcanzan pedidos de otra tienda --------------
+    ajeno = await db.pedidos.find_one({"numero": "ARZ-000707"})
+    for ref in ("ARZ-000707", "arz-000707", "707", str(ajeno["_id"])):
+        r = await c.get(f"/pedidos/{ref}", headers=auth)
+        comprobar(f"detalle de un pedido de otra tienda ({ref}) → 404", r.status_code == 404, r.status_code)
+    r = await c.patch("/pedidos/ARZ-000091/estado", headers=auth, json={"estado": "cancelado", "motivo": "x"})
+    comprobar("cambiar el estado de un pedido de otra tienda → 404 y no cambia",
+              r.status_code == 404 and (await pedido("ARZ-000091"))["estado"] == "pendiente_pago")
+    r = await c.get("/pedidos/ARZ-000090", headers=auth)
+    comprobar("el detalle de un pedido propio sigue completo (contrato sin cambios)",
+              r.status_code == 200 and r.json()["comprador"]["nombre"] == "Pedido Migrado"
+              and "clave_idempotencia" not in r.json() and r.headers.get("cache-control") == "no-store")
+    comprobar("el detalle también acepta el número corto ('90')",
+              (await c.get("/pedidos/90", headers=auth)).json().get("numero") == "ARZ-000090")
+    comprobar("un número inexistente o un texto cualquiera → 404",
+              (await c.get("/pedidos/ARZ-999999", headers=auth)).status_code == 404
+              and (await c.get("/pedidos/cualquier-cosa", headers=auth)).status_code == 404)
+    await db.pedidos.delete_many({"_id": {"$in": relleno.inserted_ids}})
 
 
 async def limpiar():

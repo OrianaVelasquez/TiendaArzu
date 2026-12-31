@@ -83,7 +83,13 @@ async def ciclo_de_vida(app: FastAPI):
         tarea.cancel()
 
 
-app = FastAPI(lifespan=ciclo_de_vida)
+# La documentación interactiva (/docs, /redoc, /docs/oauth2-redirect) y el esquema
+# /openapi.json describen toda la API: sirven para desarrollar, no al público. En
+# producción FastAPI ni siquiera registra esas rutas.
+DOCUMENTACION_API = (
+    {"docs_url": None, "redoc_url": None, "openapi_url": None} if config.EN_PRODUCCION else {}
+)
+app = FastAPI(lifespan=ciclo_de_vida, **DOCUMENTACION_API)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(paginas.router)
 app.include_router(productos.router)
@@ -94,7 +100,8 @@ app.include_router(rutas_medios.router)
 app.include_router(panel_api.router)      # antes que las páginas: /admin/api/... no es una sección
 app.include_router(panel_paginas.router)
 
-# Cabeceras de seguridad SOLO para el panel: la tienda pública no cambia.
+# Cabeceras de seguridad: el panel tiene las suyas (más estrictas) y la tienda
+# pública, incluidos carrito, checkout, la API y los archivos estáticos, las de abajo.
 def _csp_panel() -> str:
     # img-src: el propio sitio, las vistas previas locales de las fotos que se
     # están por subir (blob:) y, con R2, el dominio público de las fotos.
@@ -122,15 +129,16 @@ def _hashes_scripts_tienda() -> str:
     return " ".join(hashes)
 
 
-# La vista previa de la portada es una página de la TIENDA mostrada dentro del panel:
-# necesita lo que la tienda usa (su script en línea y los atributos style="--i/--c" de
-# animaciones y puntos de color). Esta política vale SOLO para esa ruta; el resto del
-# panel conserva la suya. Los estilos en línea no se pueden habilitar por hash porque
-# sus valores cambian (colores de cada producto); los scripts sí, uno por uno.
+# Política de la TIENDA: lo que sus páginas usan (su script en línea y los atributos
+# style="--i/--c" de animaciones y puntos de color). Los estilos en línea no se pueden
+# habilitar por hash porque sus valores cambian (colores de cada producto); los
+# scripts sí, uno por uno. La vista previa de la portada es una página de la tienda
+# mostrada dentro del panel: usa esta misma política solo en esa ruta; el resto del
+# panel conserva la suya.
 RUTA_VISTA_PREVIA = "/admin/portada/vista-previa"
 
 
-def _csp_vista_previa() -> str:
+def _csp_tienda() -> str:
     fotos = almacenamiento.actual().origen_publico()
     return (
         f"default-src 'self'; script-src 'self' {_hashes_scripts_tienda()}; "
@@ -140,7 +148,25 @@ def _csp_vista_previa() -> str:
     )
 
 
-CSP_VISTA_PREVIA = _csp_vista_previa()
+CSP_TIENDA = _csp_tienda()
+CSP_VISTA_PREVIA = CSP_TIENDA
+
+# Para todo lo que no es el panel. frame-ancestors (en la CSP) y X-Frame-Options
+# impiden mostrar la tienda dentro de otro sitio (clickjacking en carrito y checkout).
+CABECERAS_TIENDA = {
+    "Content-Security-Policy": CSP_TIENDA,
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+}
+# Swagger y ReDoc (solo existen en desarrollo) cargan su código de un CDN con
+# scripts en línea: reciben las demás cabeceras, pero no la CSP de la tienda.
+RUTAS_DOCUMENTACION = (
+    set() if config.EN_PRODUCCION
+    else {r for r in (app.docs_url, app.redoc_url, app.swagger_ui_oauth2_redirect_url) if r}
+)
+CABECERAS_DOCUMENTACION = {k: v for k, v in CABECERAS_TIENDA.items() if k != "Content-Security-Policy"}
 
 CABECERAS_PANEL = {
     "Content-Security-Policy": _csp_panel(),
@@ -154,14 +180,16 @@ CABECERAS_PANEL = {
 
 
 @app.middleware("http")
-async def cabeceras_panel(request: Request, call_next):
+async def cabeceras_seguridad(request: Request, call_next):
     respuesta = await call_next(request)
     ruta = request.url.path
     if ruta == "/admin" or ruta.startswith("/admin/"):
         respuesta.headers.update(CABECERAS_PANEL)
         if ruta == RUTA_VISTA_PREVIA:
             respuesta.headers["Content-Security-Policy"] = CSP_VISTA_PREVIA
-    elif ruta.startswith("/static/admin/"):
+        return respuesta
+    respuesta.headers.update(CABECERAS_DOCUMENTACION if ruta in RUTAS_DOCUMENTACION else CABECERAS_TIENDA)
+    if ruta.startswith("/static/admin/"):
         # El navegador revalida siempre (304 si no cambió): tras una
         # actualización el panel nunca queda corriendo código viejo.
         respuesta.headers["Cache-Control"] = "no-cache"

@@ -158,11 +158,53 @@ async def crear_sesion(usuario: dict, ip: str, agente: str) -> tuple[str, dict]:
     return token, documento
 
 
+# Los tokens de la API (POST /auth/login) también se registran como sesiones,
+# con tipo "api": así aparecen en "Sesiones abiertas", se cierran uno por uno y
+# "Cerrar las demás sesiones" los revoca. Su token_hash es un valor al azar que
+# nunca se entrega a nadie (el índice único lo exige) y, además, sesion_valida
+# las excluye: una sesión de la API nunca sirve como cookie del panel.
+TIPO_API = "api"
+
+
+async def crear_sesion_api(usuario: dict, ip: str, agente: str, expira: datetime) -> ObjectId:
+    """Registra un token de la API recién emitido. Devuelve el id que va en el token ("sid")."""
+    fecha = ahora()
+    resultado = await db.sesiones.insert_one({
+        "tipo": TIPO_API,
+        "token_hash": hash_token(secrets.token_urlsafe(32)),
+        "usuario_id": usuario["_id"],
+        "username": usuario["username"],
+        "tienda_id": usuario.get("tienda_id") or config.TIENDA_ID,
+        "creada": fecha,
+        "ultima_actividad": fecha,
+        "expira": expira,   # el índice TTL la borra cuando vence el token
+        "ip": ip[:64],
+        "agente": agente[:200],
+    })
+    return resultado.inserted_id
+
+
+async def sesion_api_vigente(sid: str, usuario_id: ObjectId) -> bool:
+    """¿El token con este sid sigue registrado (no se cerró ni venció) para esta cuenta?"""
+    if not isinstance(sid, str) or not ObjectId.is_valid(sid):
+        return False
+    sesion = await db.sesiones.find_one({"_id": ObjectId(sid), "usuario_id": usuario_id, "tipo": TIPO_API})
+    if sesion is None:
+        return False
+    momento = ahora()
+    if sesion["expira"] <= momento:
+        await db.sesiones.delete_one({"_id": sesion["_id"]})
+        return False
+    if momento - sesion["ultima_actividad"] > timedelta(seconds=60):
+        await db.sesiones.update_one({"_id": sesion["_id"]}, {"$set": {"ultima_actividad": momento}})
+    return True
+
+
 async def sesion_valida(token: str | None) -> dict | None:
     """Devuelve la sesión (con su usuario en "usuario") si sigue vigente; si no, None."""
     if not token or len(token) > 200:
         return None
-    sesion = await db.sesiones.find_one({"token_hash": hash_token(token)})
+    sesion = await db.sesiones.find_one({"token_hash": hash_token(token), "tipo": {"$ne": TIPO_API}})
     if sesion is None:
         return None
     momento = ahora()
@@ -194,6 +236,7 @@ async def listar_sesiones(usuario_id: ObjectId, actual_id: ObjectId) -> list[dic
         "ultima_actividad": s["ultima_actividad"],
         "ip": s.get("ip"),
         "agente": s.get("agente"),
+        "tipo": s.get("tipo", "panel"),
     } for s in sesiones]
 
 
@@ -206,6 +249,10 @@ async def cerrar_sesion_ajena(usuario_id: ObjectId, sesion_id: str, actual_id: O
 
 
 async def cerrar_otras(usuario_id: ObjectId, actual_id: ObjectId) -> int:
+    """Cierra las demás sesiones del panel y los tokens de la API registrados.
+    tokens_desde corta, además, los tokens emitidos antes de que existiera el
+    registro (sin "sid"): ver security.usuario_con_permiso."""
+    await db.usuarios.update_one({"_id": usuario_id}, {"$set": {"tokens_desde": ahora()}})
     resultado = await db.sesiones.delete_many({"usuario_id": usuario_id, "_id": {"$ne": actual_id}})
     return resultado.deleted_count
 

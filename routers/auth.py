@@ -1,7 +1,7 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordRequestForm
-from security import crear_token
+from security import crear_token, vencimiento_token
 from servicios import acceso, auditoria
 
 # ---------------------------- Busca el usuario en Mongo --------------------
@@ -24,4 +24,7 @@ async def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: 
         await auditoria.registrar("ingreso_fallido", usuario=form.username, ip=ip, agente=agente, origen="api")
         raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos")
     await auditoria.registrar("ingreso", usuario=usuario, ip=ip, agente=agente, origen="api")
-    return {"access_token": crear_token(usuario["username"]), "token_type": "bearer"}
+    # El token queda registrado como sesión: se ve en "Mi cuenta" y se puede cerrar.
+    expira = vencimiento_token()
+    sid = await acceso.crear_sesion_api(usuario, ip, agente, expira)
+    return {"access_token": crear_token(usuario["username"], sid=str(sid), expira=expira), "token_type": "bearer"}
