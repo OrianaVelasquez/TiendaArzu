@@ -14,6 +14,12 @@ argon2-cffi==25.1.0
     # via pwdlib
 argon2-cffi-bindings==26.2.0
     # via argon2-cffi
+boto3==1.45.11
+    # via tiendaarzu
+botocore==1.45.11
+    # via
+    #   boto3
+    #   s3transfer
 certifi==2026.11.20
     # via
     #   httpcore
@@ -47,6 +53,10 @@ idna==3.22
     #   httpx
 jinja2==3.1.6
     # via tiendaarzu
+jmespath==1.1.0
+    # via
+    #   boto3
+    #   botocore
 markupsafe==3.0.4
     # via jinja2
 opentelemetry-api==1.46.1
@@ -69,6 +79,8 @@ pyjwt==2.15.1
     # via tiendaarzu
 pymongo==4.20.3
     # via tiendaarzu
+python-dateutil==4.0.0
+    # via botocore
 python-dotenv==1.2.4
     # via
     #   tiendaarzu
@@ -77,6 +89,8 @@ python-multipart==0.0.34
     # via tiendaarzu
 pyyaml==6.0.4
     # via uvicorn
+s3transfer==0.19.5
+    # via boto3
 starlette==1.10.0
     # via fastapi
 typing-extensions==4.16.0
@@ -90,6 +104,10 @@ typing-inspection==0.4.5
     # via
     #   fastapi
     #   pydantic
+tzdata==2026.6
+    # via python-dateutil
+urllib3==2.8.1
+    # via botocore
 uvicorn==0.56.0
     # via tiendaarzu
 uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
