@@ -309,7 +309,7 @@ async def vaciar_papelera(request: Request, sesion: dict = Depends(requiere_perm
     try:
         resultado = await medios.vaciar_papelera(usuario=usuario["username"], usuario_id=usuario["_id"],
                                                  ip=ip_cliente(request), agente=agente(request))
-    except medios.MedioError as error:
+    except (medios.AlmacenamientoNoDisponible, medios.MedioError) as error:
         raise _error_medio(error)
     return {"ok": True, **resultado}
 
@@ -375,7 +375,9 @@ async def eliminar_medio(referencia: str, request: Request,
     try:
         borrada = await medios.eliminar(medio["_id"], usuario=usuario["username"], usuario_id=usuario["_id"],
                                         ip=ip_cliente(request), agente=agente(request))
-    except medios.MedioError as error:
+    except (medios.AlmacenamientoNoDisponible, medios.MedioError) as error:
+        # Si R2 falla a mitad del borrado, la foto queda "borrando" y la
+        # limpieza automática lo termina más tarde
         raise _error_medio(error)
     return {"ok": True, "borrada": borrada}
 

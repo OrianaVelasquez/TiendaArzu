@@ -5,24 +5,29 @@ Una sola interfaz con dos versiones intercambiables:
 - Local: una carpeta en disco (MEDIA_LOCAL_DIR). Para desarrollo y pruebas.
   En producción NO se permite: el disco de Render se borra en cada
   despliegue y las fotos se perderían.
-- R2: Cloudflare R2, con la API de S3 (boto3). Preparado pero sin conectar:
-  boto3 todavía no está instalado ni hay buckets. Ver docs/imagenes.md.
+- R2: Cloudflare R2, con la API de S3 (boto3). Probado con un cliente S3
+  simulado; falta probarlo contra R2 real en staging. Ver docs/imagenes.md.
 
 Cada archivo es "público" (las fotos optimizadas que ve la tienda) o
 "privado" (la copia maestra, que nunca se sirve). En local son dos
-subcarpetas; en R2, dos buckets distintos, cada uno con su propio token.
+subcarpetas; en R2, dos buckets distintos a los que se accede con un solo
+token (R2_ACCESS_KEY_ID y R2_SECRET_ACCESS_KEY), que necesita permiso de
+lectura y escritura sobre los dos.
 
 Las claves las arma servicios.medios y nunca incluyen el nombre original del
 archivo. Un archivo guardado no se sobrescribe: reemplazar una foto genera
 claves nuevas, por eso el caché largo es seguro.
 """
 
+import logging
 import re
 from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
 
 import config
+
+log = logging.getLogger("arzu.almacenamiento")
 
 # entorno/tienda/año/mes/id/versión-ancho.webp (o versión-maestra.webp)
 CLAVE_VALIDA = re.compile(r"^[a-z0-9_-]{1,20}/[a-z0-9_-]{1,40}/\d{4}/\d{2}/[0-9a-f]{24}/v\d{1,4}-(?:\d{2,5}|maestra)\.webp$")
@@ -112,19 +117,26 @@ class Local(Almacenamiento):
 
 
 class R2(Almacenamiento):
-    """Cloudflare R2 (API compatible con S3). PREPARADO, SIN CONECTAR.
+    """Cloudflare R2 (API compatible con S3).
 
-    Para conectarlo (cuando exista R2): instalar boto3, crear los dos buckets
-    y un token por bucket, y completar las variables R2_* y MEDIA_BASE_URL.
-    Hasta entonces disponible() devuelve False con un aviso y nada se sube.
-    Este código no se probó contra R2 real: hay que probarlo en el bucket de
-    prueba antes de usarlo en producción.
+    Necesita los dos buckets (público y privado), un token con lectura y
+    escritura sobre ambos, y las variables R2_* y MEDIA_BASE_URL. Mientras
+    falte algo, disponible() devuelve False con un aviso y nada se sube.
+    disponible() no se conecta: los errores de conexión o de credenciales
+    aparecen al guardar o borrar, como AlmacenamientoNoDisponible con un
+    mensaje propio (nunca con claves ni la respuesta de Cloudflare).
+    Probado con un cliente S3 simulado: falta probarlo contra R2 real en el
+    bucket de staging antes de usarlo en producción.
     """
 
     nombre = "r2"
+    # Tiempos cortos: la subida la espera el panel; reintentos del modo estándar
+    CONECTAR_SEGUNDOS = 5
+    LEER_SEGUNDOS = 30
+    INTENTOS = 3          # en total, contando el primero
 
-    def __init__(self):
-        self._clientes = None
+    def __init__(self, cliente=None):
+        self._clientes = cliente   # cliente S3 ya armado (pruebas)
 
     def _falta(self) -> str | None:
         try:
@@ -150,15 +162,57 @@ class R2(Almacenamiento):
     def _cliente(self):
         if self._clientes is None:
             import boto3
+            from botocore.config import Config
             self._clientes = boto3.client(
                 "s3", endpoint_url=f"https://{config.R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
                 aws_access_key_id=config.R2_ACCESS_KEY_ID, aws_secret_access_key=config.R2_SECRET_ACCESS_KEY,
-                region_name="auto")
+                region_name="auto",
+                config=Config(connect_timeout=self.CONECTAR_SEGUNDOS, read_timeout=self.LEER_SEGUNDOS,
+                              retries={"total_max_attempts": self.INTENTOS, "mode": "standard"},
+                              # Sumas de verificación solo cuando la operación las exige:
+                              # no depender de los valores por defecto de boto3 con un
+                              # servicio compatible con S3 que no es AWS
+                              request_checksum_calculation="when_required",
+                              response_checksum_validation="when_required"))
         return self._clientes
 
     @staticmethod
     def _bucket(privado: bool) -> str:
         return config.R2_BUCKET_PRIVADO if privado else config.R2_BUCKET
+
+    @staticmethod
+    def _traducir(error: Exception, operacion: str) -> AlmacenamientoNoDisponible:
+        """Error de boto3 → mensaje corto para el panel. En el registro queda
+        solo la operación y el código: nunca claves, firmas ni la respuesta."""
+        from botocore.exceptions import (ClientError, ConnectionClosedError, ConnectionError as ErrorDeConexion,
+                                         NoCredentialsError, PartialCredentialsError, ReadTimeoutError)
+        if isinstance(error, (NoCredentialsError, PartialCredentialsError)):
+            codigo, mensaje = "sin_credenciales", "Cloudflare R2 no tiene credenciales configuradas."
+        elif isinstance(error, (ErrorDeConexion, ReadTimeoutError, ConnectionClosedError)):
+            codigo, mensaje = "conexion", "No se pudo conectar con Cloudflare R2. Probá de nuevo en unos minutos."
+        elif isinstance(error, ClientError):
+            codigo = str(error.response.get("Error", {}).get("Code") or "desconocido")[:40]
+            estado = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if codigo in ("InvalidAccessKeyId", "SignatureDoesNotMatch", "AccessDenied", "Unauthorized") \
+                    or estado in (401, 403):
+                mensaje = "Cloudflare R2 rechazó las credenciales o el token no tiene permiso sobre el bucket."
+            elif codigo == "NoSuchBucket":
+                mensaje = "El bucket configurado no existe en Cloudflare R2."
+            elif estado == 429 or (isinstance(estado, int) and estado >= 500):
+                mensaje = "Cloudflare R2 no pudo responder ahora. Probá de nuevo en unos minutos."
+            else:
+                mensaje = f"Cloudflare R2 rechazó la operación (código {estado or codigo})."
+        else:
+            codigo, mensaje = type(error).__name__[:40], "Error inesperado al usar Cloudflare R2."
+        log.warning("Cloudflare R2: %s falló (%s)", operacion, codigo)
+        return AlmacenamientoNoDisponible(mensaje)
+
+    async def _llamar(self, operacion: str, funcion):
+        from botocore.exceptions import BotoCoreError, ClientError
+        try:
+            return await run_in_threadpool(funcion)
+        except (BotoCoreError, ClientError) as error:
+            raise self._traducir(error, operacion) from None
 
     async def guardar(self, clave: str, datos: bytes, *, privado: bool = False) -> None:
         ok, motivo = self.disponible()
@@ -166,7 +220,7 @@ class R2(Almacenamiento):
             raise AlmacenamientoNoDisponible(motivo)
         _validar(clave)
         cliente = self._cliente()
-        await run_in_threadpool(lambda: cliente.put_object(
+        await self._llamar("guardar", lambda: cliente.put_object(
             Bucket=self._bucket(privado), Key=clave, Body=datos, ContentType="image/webp",
             CacheControl="public, max-age=31536000, immutable"))
 
@@ -174,9 +228,11 @@ class R2(Almacenamiento):
         _validar(clave)
         cliente = self._cliente()
         # S3/R2 responde bien aunque el objeto ya no exista
-        await run_in_threadpool(lambda: cliente.delete_object(Bucket=self._bucket(privado), Key=clave))
+        await self._llamar("borrar", lambda: cliente.delete_object(Bucket=self._bucket(privado), Key=clave))
 
     async def existe(self, clave: str, *, privado: bool = False) -> bool:
+        """False solo si el objeto no existe; un error de conexión o de permisos se informa."""
+        from botocore.exceptions import ClientError
         _validar(clave)
         cliente = self._cliente()
 
@@ -184,9 +240,12 @@ class R2(Almacenamiento):
             try:
                 cliente.head_object(Bucket=self._bucket(privado), Key=clave)
                 return True
-            except Exception:
-                return False
-        return await run_in_threadpool(consultar)
+            except ClientError as error:
+                codigo = str(error.response.get("Error", {}).get("Code") or "")
+                if codigo in ("404", "NoSuchKey", "NotFound"):
+                    return False
+                raise
+        return await self._llamar("consultar", consultar)
 
     def url(self, clave: str) -> str:
         _validar(clave)

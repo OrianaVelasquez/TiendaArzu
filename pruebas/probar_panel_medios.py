@@ -122,6 +122,80 @@ def archivos_de(medio: dict) -> list[Path]:
     return [destino.ruta(t["clave"]) for t in medio["tamanos"]] + [destino.ruta(medio["maestra"]["clave"], privado=True)]
 
 
+# ------------------------------------------------------------------ R2 simulado
+# Valores inventados: nunca son credenciales reales y nunca se abre una conexión.
+R2_FALSO = {"R2_ACCOUNT_ID": "cuentadeprueba", "R2_ACCESS_KEY_ID": "clave-id-inventada",
+            "R2_SECRET_ACCESS_KEY": "secreto-inventado-no-real", "R2_BUCKET": "tiendaarzu-media-staging",
+            "R2_BUCKET_PRIVADO": "tiendaarzu-media-staging-privado",
+            "MEDIA_BASE_URL": "https://fotos.ejemplo.invalid"}
+PUBLICO, PRIVADO = R2_FALSO["R2_BUCKET"], R2_FALSO["R2_BUCKET_PRIVADO"]
+
+
+class S3Simulado:
+    """Imita los tres métodos del cliente S3 que usa el adaptador, en memoria.
+
+    `fallar` es una excepción de botocore que se lanza desde la llamada número
+    `fallar_desde` + 1; con `una_vez`, solo en esa llamada (una subida que se
+    corta a la mitad y después R2 vuelve a responder)."""
+
+    def __init__(self):
+        self.buckets = {PUBLICO: {}, PRIVADO: {}}
+        self.llamadas = []
+        self.fallar = None
+        self.fallar_desde = 0
+        self.una_vez = False
+
+    def _registrar(self, operacion, bucket, clave):
+        self.llamadas.append((operacion, bucket, clave))
+        if self.fallar and len(self.llamadas) > self.fallar_desde:
+            error = self.fallar
+            if self.una_vez:
+                self.fallar = None
+            raise error
+        if bucket not in self.buckets:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "NoSuchBucket"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                              operacion)
+
+    def put_object(self, *, Bucket, Key, Body, ContentType, CacheControl):
+        self._registrar("put_object", Bucket, Key)
+        self.buckets[Bucket][Key] = {"datos": Body, "tipo": ContentType, "cache": CacheControl}
+        return {}
+
+    def delete_object(self, *, Bucket, Key):
+        self._registrar("delete_object", Bucket, Key)
+        self.buckets[Bucket].pop(Key, None)
+        return {}
+
+    def head_object(self, *, Bucket, Key):
+        self._registrar("head_object", Bucket, Key)
+        if Key not in self.buckets[Bucket]:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "404"}, "ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadObject")
+        return {}
+
+
+def error_s3(codigo, estado):
+    from botocore.exceptions import ClientError
+    return ClientError({"Error": {"Code": codigo, "Message": "detalle de Cloudflare que no se muestra"},
+                        "ResponseMetadata": {"HTTPStatusCode": estado}}, "PutObject")
+
+
+# El proceso hijo importa la app con R2 elegido y muestra las dos CSP. La base
+# apunta a un puerto local cerrado: importar no se conecta a nada.
+SCRIPT_CSP = ("import main; print(main.CABECERAS_TIENDA['Content-Security-Policy']); "
+              "print(main.CABECERAS_PANEL['Content-Security-Policy'])")
+
+
+def csp_con_r2() -> list[str]:
+    import subprocess
+    entorno = {**os.environ, **R2_FALSO, "ALMACENAMIENTO": "r2", "MONGODB_URL": "mongodb://127.0.0.1:9",
+               "MONGODB_DB": BASE, "PYTHONIOENCODING": "utf-8"}
+    salida = subprocess.run([sys.executable, "-c", SCRIPT_CSP], cwd=RAIZ, env=entorno, capture_output=True,
+                            text=True, encoding="utf-8", timeout=120)
+    return salida.stdout.strip().splitlines()
+
+
 async def main():
     huella_antes = await huella_real()
     fotos_antes = huella_carpeta(RAIZ / "static" / "fotos")
@@ -542,6 +616,9 @@ async def main():
         comprobar("un valor desconocido de ALMACENAMIENTO no guarda nada",
                   not almacenamiento.Ninguno(CARPETA).disponible()[0])
 
+    # ================================================== R2 con un cliente S3 simulado (sin red)
+    await probar_r2(id_duena)
+
     # ================================================== script de importación (solo con fotos generadas acá)
     import herramientas.importar_fotos as importador
     origen = Path(tempfile.mkdtemp(prefix="arzu_import_"))
@@ -574,6 +651,204 @@ async def main():
     huella_despues = await huella_real()
     comprobar("la base real (mi_tienda) no cambió ni un documento", huella_antes == huella_despues and huella_antes,
               [k for k in huella_antes if huella_antes.get(k) != huella_despues.get(k)])
+
+
+async def probar_r2(id_duena):
+    """El adaptador R2 con un cliente S3 simulado y con el cliente real de boto3
+    interceptado (Stubber). Ninguna llamada sale a la red."""
+    import logging
+
+    import main as aplicacion
+    from botocore.exceptions import EndpointConnectionError, NoCredentialsError, ReadTimeoutError
+    from botocore.stub import Stubber
+
+    originales = {k: getattr(config, k) for k in R2_FALSO}
+    registros = []
+
+    class Captura(logging.Handler):
+        def emit(self, record):
+            registros.append(record.getMessage())
+
+    captura = Captura()
+    logging.getLogger("arzu.almacenamiento").addHandler(captura)
+    for k, v in R2_FALSO.items():
+        setattr(config, k, v)
+    endpoint = "https://cuentadeprueba.r2.cloudflarestorage.com"
+    try:
+        # ---------------------------------------------- configuración y cliente real
+        r2 = almacenamiento.R2()
+        comprobar("R2 con todas las variables: disponible, sin conectarse", r2.disponible() == (True, None),
+                  r2.disponible())
+        real = r2._cliente()
+        cfg = real.meta.config
+        comprobar("cliente real: endpoint armado con R2_ACCOUNT_ID y región auto",
+                  real.meta.endpoint_url == endpoint and real.meta.region_name == "auto", real.meta.endpoint_url)
+        comprobar("cliente real: espera de conexión 5 s, lectura 30 s y 3 intentos en total",
+                  cfg.connect_timeout == 5 and cfg.read_timeout == 30 and cfg.retries.get("total_max_attempts") == 3,
+                  (cfg.connect_timeout, cfg.read_timeout, cfg.retries))
+        publica = f"dev/arzu/2026/01/{'c' * 24}/v1-640.webp"
+        maestra = f"dev/arzu/2026/01/{'c' * 24}/v1-maestra.webp"
+        cache = "public, max-age=31536000, immutable"
+        with Stubber(real) as stub:
+            # Stubber valida cada parámetro contra el modelo real de la API de S3
+            stub.add_response("put_object", {}, {"Bucket": PUBLICO, "Key": publica, "Body": b"webp",
+                                                 "ContentType": "image/webp", "CacheControl": cache})
+            stub.add_response("put_object", {}, {"Bucket": PRIVADO, "Key": maestra, "Body": b"webp",
+                                                 "ContentType": "image/webp", "CacheControl": cache})
+            stub.add_response("head_object", {}, {"Bucket": PUBLICO, "Key": publica})
+            stub.add_client_error("head_object", service_error_code="404", http_status_code=404,
+                                  expected_params={"Bucket": PUBLICO, "Key": maestra})
+            stub.add_response("delete_object", {}, {"Bucket": PUBLICO, "Key": publica})
+            stub.add_response("delete_object", {}, {"Bucket": PRIVADO, "Key": maestra})
+            await r2.guardar(publica, b"webp")
+            await r2.guardar(maestra, b"webp", privado=True)
+            esta = await r2.existe(publica)
+            no_esta = await r2.existe(maestra)
+            await r2.borrar(publica)
+            await r2.borrar(maestra, privado=True)
+            stub.assert_no_pending_responses()
+        comprobar("cliente real: subir, consultar y borrar usan los parámetros válidos de S3 y el bucket correcto",
+                  esta and not no_esta)
+        comprobar("…la dirección pública es MEDIA_BASE_URL + la clave",
+                  r2.url(publica) == f"{R2_FALSO['MEDIA_BASE_URL']}/{publica}" and r2.origen_publico() == R2_FALSO["MEDIA_BASE_URL"])
+
+        config.MEDIA_BASE_URL = "http://fotos.ejemplo.invalid"
+        ok, motivo = almacenamiento.R2().disponible()
+        comprobar("MEDIA_BASE_URL sin https:// → no disponible, con aviso", not ok and "https://" in motivo, motivo)
+        config.MEDIA_BASE_URL = R2_FALSO["MEDIA_BASE_URL"]
+        config.R2_BUCKET_PRIVADO = ""
+        ok, motivo = almacenamiento.R2().disponible()
+        comprobar("sin el bucket privado → no disponible («falta su configuración»)",
+                  not ok and "falta su configuración" in motivo, motivo)
+        config.R2_BUCKET_PRIVADO = PRIVADO
+
+        # ---------------------------------------------- el panel completo con R2 simulado
+        s3 = S3Simulado()
+        almacenamiento.usar(almacenamiento.R2(cliente=s3))
+        async with cliente("10.3.0.7") as c:
+            token = await ingresar(c, "duena_prueba", CLAVE_DUENA)
+            h = {"X-CSRF-Token": token, "Content-Type": "application/octet-stream"}
+            r = await c.post("/admin/api/medios", content=foto(2000, 1300, color=(61, 62, 63)), headers=h)
+            mid = r.json()["medio"]["id"] if r.status_code == 201 else None
+            doc = await db.medios.find_one({"_id": ObjectId(mid)}) if mid else None
+            publicas = [t["clave"] for t in doc["tamanos"]] if doc else []
+            comprobar("R2: subir una foto → 201 con los tres tamaños públicos (640, 1280, 1920)",
+                      doc and [t["ancho"] for t in doc["tamanos"]] == [640, 1280, 1920], r.text[:200])
+            comprobar("…los tres tamaños van al bucket público",
+                      doc and sorted(s3.buckets[PUBLICO]) == sorted(publicas), sorted(s3.buckets[PUBLICO]))
+            comprobar("…la copia maestra va solo al bucket privado",
+                      doc and list(s3.buckets[PRIVADO]) == [doc["maestra"]["clave"]]
+                      and not any("maestra" in k for k in s3.buckets[PUBLICO]), s3.buckets[PRIVADO].keys())
+            comprobar("…como WebP con caché larga e inmutable",
+                      all(o["tipo"] == "image/webp" and o["cache"] == cache
+                          for b in s3.buckets.values() for o in b.values()))
+            urls = [u["url"] for u in r.json()["medio"]["tamanos"]] if mid else []
+            comprobar("…las direcciones públicas son MEDIA_BASE_URL + la clave de cada tamaño",
+                      urls == [f"{R2_FALSO['MEDIA_BASE_URL']}/{k}" for k in publicas], urls)
+            comprobar("…la respuesta del panel no menciona la copia maestra",
+                      doc and doc["maestra"]["clave"] not in r.text and "maestra" not in r.text)
+
+            r = await c.post(f"/admin/api/medios/{mid}/reemplazo?version=1", content=foto(2000, 1300, color=(64, 65, 66)),
+                             headers=h)
+            comprobar("R2: reemplazar → claves nuevas en los dos buckets; las anteriores se guardan hasta la limpieza",
+                      r.status_code == 200 and len(s3.buckets[PUBLICO]) == 6 and len(s3.buckets[PRIVADO]) == 2,
+                      (r.status_code, len(s3.buckets[PUBLICO]), len(s3.buckets[PRIVADO])))
+            r1 = await c.post(f"/admin/api/medios/{mid}/papelera", headers=h)
+            r2_ = await c.post(f"/admin/api/medios/{mid}/eliminar", headers=h)
+            comprobar("R2: borrar del todo elimina los objetos de los dos buckets, también de la versión anterior",
+                      r1.status_code == 200 and r2_.status_code == 200 and s3.buckets == {PUBLICO: {}, PRIVADO: {}},
+                      (r1.status_code, r2_.status_code, s3.buckets))
+            comprobar("…y el documento de la foto", await db.medios.count_documents({"_id": ObjectId(mid)}) == 0)
+
+            # ------------------------------------------ errores al subir
+            s3.fallar, s3.fallar_desde, s3.una_vez = error_s3("ServiceUnavailable", 503), 2, True
+            antes = await db.medios.count_documents({})
+            r = await c.post("/admin/api/medios", content=foto(2000, 1300, color=(67, 68, 69)), headers=h)
+            comprobar("R2 falla a mitad de la subida → 503 y no se guarda la foto",
+                      r.status_code == 503 and await db.medios.count_documents({}) == antes, r.text[:200])
+            comprobar("…y se borran los archivos que alcanzaron a subir", s3.buckets == {PUBLICO: {}, PRIVADO: {}},
+                      s3.buckets)
+            casos = [
+                ("sin conexión", EndpointConnectionError(endpoint_url=endpoint), "No se pudo conectar"),
+                ("tiempo de espera agotado", ReadTimeoutError(endpoint_url=endpoint), "No se pudo conectar"),
+                ("clave de acceso rechazada (403)", error_s3("InvalidAccessKeyId", 403), "rechazó las credenciales"),
+                ("firma inválida (403)", error_s3("SignatureDoesNotMatch", 403), "rechazó las credenciales"),
+                ("token sin permiso sobre el bucket (403)", error_s3("AccessDenied", 403), "rechazó las credenciales"),
+                ("sin credenciales", NoCredentialsError(), "no tiene credenciales"),
+                ("bucket inexistente", error_s3("NoSuchBucket", 404), "no existe"),
+                ("R2 no responde (503)", error_s3("ServiceUnavailable", 503), "no pudo responder"),
+            ]
+            for i, (nombre, excepcion, texto) in enumerate(casos):
+                s3.fallar, s3.fallar_desde, s3.una_vez = excepcion, 0, False
+                antes = await db.medios.count_documents({})
+                r = await c.post("/admin/api/medios", content=foto(700, 500, color=(80 + i, 20, 30)), headers=h)
+                detalle = r.json().get("detail", {}) if r.status_code == 503 else {}
+                comprobar(f"R2 {nombre}: subir → 503 con un aviso claro",
+                          detalle.get("codigo") == "sin_almacenamiento" and texto in detalle.get("mensaje", ""),
+                          r.text[:200])
+                comprobar(f"…{nombre}: no se guarda nada y el aviso no repite claves ni la respuesta de Cloudflare",
+                          await db.medios.count_documents({}) == antes
+                          and not any(v in r.text for v in (R2_FALSO["R2_SECRET_ACCESS_KEY"],
+                                                            R2_FALSO["R2_ACCESS_KEY_ID"],
+                                                            "detalle de Cloudflare", "cuentadeprueba")))
+            s3.fallar = None
+
+            # ------------------------------------------ errores al consultar y al borrar
+            s3.buckets[PUBLICO][publica] = {"datos": b"", "tipo": "image/webp", "cache": cache}
+            sim = almacenamiento.actual()
+            comprobar("R2 simulado: consultar un objeto que existe → True y uno que no → False",
+                      await sim.existe(publica) and not await sim.existe(maestra, privado=True))
+            s3.fallar = error_s3("AccessDenied", 403)
+            try:
+                await sim.existe(publica)
+                consulta = "sin error"
+            except almacenamiento.AlmacenamientoNoDisponible as error:
+                consulta = str(error)
+            comprobar("…con permisos rechazados, consultar informa el error (no dice «no existe»)",
+                      "rechazó las credenciales" in consulta, consulta)
+            s3.fallar = None
+            s3.buckets[PUBLICO].clear()
+
+            r = await c.post("/admin/api/medios", content=foto(2000, 1300, color=(71, 72, 73)), headers=h)
+            mid = r.json()["medio"]["id"]
+            await c.post(f"/admin/api/medios/{mid}/papelera", headers=h)
+            s3.fallar, s3.fallar_desde, s3.una_vez = EndpointConnectionError(endpoint_url=endpoint), 0, False
+            s3.llamadas.clear()
+            r = await c.post(f"/admin/api/medios/{mid}/eliminar", headers=h)
+            doc = await db.medios.find_one({"_id": ObjectId(mid)})
+            comprobar("R2 sin conexión al borrar del todo → 503 con aviso (no un error 500)",
+                      r.status_code == 503 and r.json()["detail"]["codigo"] == "sin_almacenamiento", r.text[:200])
+            comprobar("…la foto queda «borrando» y sus archivos siguen en R2",
+                      doc and doc["estado"] == "borrando" and len(s3.buckets[PUBLICO]) == 3 and len(s3.buckets[PRIVADO]) == 1)
+            s3.fallar = None
+            resultado = await medios.limpiar(medios.ahora() + medios.BORRANDO_REINTENTO + timedelta(minutes=1))
+            comprobar("…cuando R2 vuelve, la limpieza automática termina el borrado en los dos buckets",
+                      resultado["retomadas"] >= 1 and await db.medios.count_documents({"_id": ObjectId(mid)}) == 0
+                      and s3.buckets == {PUBLICO: {}, PRIVADO: {}}, (resultado, s3.buckets))
+
+        comprobar("los registros del servidor dicen qué operación falló y su código",
+                  any("guardar falló (InvalidAccessKeyId)" in m for m in registros)
+                  and any("borrar falló" in m for m in registros), registros[:3])
+        comprobar("…sin claves, firmas, la respuesta de Cloudflare ni el ID de la cuenta",
+                  registros and not any(v in m for m in registros for v in (
+                      R2_FALSO["R2_SECRET_ACCESS_KEY"], R2_FALSO["R2_ACCESS_KEY_ID"], "detalle de Cloudflare",
+                      "cuentadeprueba")))
+
+        # ---------------------------------------------- CSP
+        lineas = csp_con_r2()
+        origen = re.escape(R2_FALSO["MEDIA_BASE_URL"])
+        comprobar("CSP de la tienda con R2: img-src suma el origen de MEDIA_BASE_URL",
+                  len(lineas) == 2 and re.search(rf"img-src [^;]*{origen}(;| )", lineas[0]), lineas)
+        comprobar("CSP del panel con R2: img-src suma el mismo origen",
+                  len(lineas) == 2 and re.search(rf"img-src [^;]*{origen}(;| )", lineas[1]), lineas)
+        comprobar("…sin R2 (almacenamiento local), la CSP no suma ningún origen externo de fotos",
+                  "ejemplo.invalid" not in aplicacion.CSP_TIENDA
+                  and "ejemplo.invalid" not in aplicacion.CABECERAS_PANEL["Content-Security-Policy"])
+    finally:
+        for k, v in originales.items():
+            setattr(config, k, v)
+        almacenamiento.usar(None)
+        logging.getLogger("arzu.almacenamiento").removeHandler(captura)
 
 
 async def limpiar():
