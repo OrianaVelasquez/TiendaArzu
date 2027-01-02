@@ -1,8 +1,15 @@
 # Blueprint de Render para TiendaArzú (plan gratuito). Ver docs/despliegue.md.
 #
+# Dos servicios independientes:
+# - tiendaarzu          rama despliegue/render-free. Será producción (etapa 3);
+#                       hasta entonces sigue con la base y los buckets de staging.
+# - tiendaarzu-staging  rama main. Staging: base arzu_staging y buckets de staging,
+#                       fijados en este archivo.
+#
 # - Ningún valor secreto vive en este archivo. Las variables con `sync: false`
-#   se cargan a mano en el panel de Render: Render las pide solo al crear el
-#   Blueprint y después ignora esas entradas (los valores cargados se conservan).
+#   se cargan a mano en el panel de Render, POR SERVICIO: Render las pide solo al
+#   crear cada servicio y después ignora esas entradas (los valores cargados se
+#   conservan). Un servicio nunca ve las variables del otro.
 # - Las variables con `value:` las fija este archivo: cambiarlas es un commit
 #   revisado, no un clic en el panel.
 # - La versión de Python sale de .python-version.
@@ -11,6 +18,8 @@ services:
     name: tiendaarzu
     runtime: python
     plan: free
+    # La misma rama que usa hoy: escribirla solo la deja a la vista.
+    branch: despliegue/render-free
     # Sin despliegues automáticos: cada despliegue se hace a mano desde Render.
     autoDeployTrigger: "off"
     buildCommand: pip install -r requirements.txt
@@ -33,8 +42,8 @@ services:
       # --- Base de datos -----------------------------------------------------
       - key: MONGODB_URL
         sync: false
-      # Primer despliegue: base de staging, separada de la real. Pasar a la
-      # base real es un cambio deliberado de este archivo (docs/despliegue.md).
+      # Todavía la base de staging. Pasar a la base real (mi_tienda) es la
+      # etapa 3: un cambio deliberado de este archivo (docs/despliegue.md).
       - key: MONGODB_DB
         value: arzu_staging
 
@@ -73,6 +82,8 @@ services:
 
       # --- Fotos del panel (Cloudflare R2). Vacías: no se pueden subir fotos ---
       # Ver docs/imagenes.md. ALMACENAMIENTO no se define: en Render vale r2.
+      # Los buckets de este servicio siguen cargados en el panel (sync: false)
+      # hasta la etapa 3, en la que pasan a fijarse acá con los de producción.
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_ACCESS_KEY_ID
@@ -83,5 +94,75 @@ services:
         sync: false
       - key: R2_BUCKET_PRIVADO
         sync: false
+      - key: MEDIA_BASE_URL
+        sync: false
+
+  # ===========================================================================
+  - type: web
+    name: tiendaarzu-staging
+    runtime: python
+    plan: free
+    # Staging recibe primero lo que se integra en main. Producción se adelanta
+    # hasta main (solo agregando commits) recién después de validar staging.
+    branch: main
+    autoDeployTrigger: "off"
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    envVars:
+      # --- Proxy de Render (igual que tiendaarzu) ----------------------------
+      - key: FORWARDED_ALLOW_IPS
+        value: "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+
+      # --- Base de datos: SIEMPRE la de staging ------------------------------
+      # Usuario de Atlas con permiso solo sobre arzu_staging: así una URL
+      # equivocada falla por permisos en lugar de escribir en la base real.
+      - key: MONGODB_URL
+        sync: false
+      - key: MONGODB_DB
+        value: arzu_staging
+
+      # --- Clave del servidor (propia de este servicio) -----------------------
+      - key: SECRET_KEY
+        sync: false
+
+      # --- Tienda ---------------------------------------------------------------
+      # Dirección pública de este servicio (https://tiendaarzu-staging.onrender.com
+      # o la que asigne Render)
+      - key: SITIO_URL
+        sync: false
+      - key: COSTO_ENVIO_MOTO
+        sync: false
+
+      # --- Correo (Gmail API) ---------------------------------------------------
+      # CORREO_TIENDA conviene que sea una casilla de pruebas, y el refresh token
+      # uno propio de este servicio (revocar uno no corta el otro).
+      - key: CORREO_MODO
+        sync: false
+      - key: CORREO_REMITENTE
+        sync: false
+      - key: CORREO_NOMBRE
+        sync: false
+      - key: CORREO_TIENDA
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
+
+      # --- Fotos (Cloudflare R2): SIEMPRE los buckets de staging --------------
+      # Fijados acá para que no se puedan confundir con los de producción. El
+      # token tiene que tener permiso solo sobre estos dos buckets.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        value: tiendaarzu-media-staging
+      - key: R2_BUCKET_PRIVADO
+        value: tiendaarzu-media-staging-privado
       - key: MEDIA_BASE_URL
         sync: false
