@@ -1,23 +1,68 @@
 # Despliegue en Render (plan gratuito)
 
 Cómo publicar la tienda en Render Free. La configuración está en `render.yaml` (un *Blueprint* de
-Render). Este documento describe el primer despliegue, contra una base de staging, cómo actualizar
-esa versión y el paso posterior a la base real.
+Render) y declara **dos servicios**: `tiendaarzu` y `tiendaarzu-staging` (ver «Dos servicios»).
+Este documento describe el primer despliegue, contra una base de staging, cómo actualizar cada
+servicio y el paso posterior a la base real.
 
 ## Estado actual
 
-- **Staging publicado** en `https://tiendaarzu.onrender.com`, desde la rama
-  `despliegue/render-free`, con la base `arzu_staging`.
-- **Versión:** la de `main` (`cb48864`, merge del PR #1). El 31/12/2026 `despliegue/render-free`
-  se adelantó hasta `main` agregando commits, sin cambiar la configuración de Render.
-- **Sin conectar:** Gmail (el correo queda «sin configurar») y R2 (no se pueden subir fotos).
+- **`tiendaarzu`** publicado en `https://tiendaarzu.onrender.com`, desde la rama
+  `despliegue/render-free`. **Todavía no es producción:** sigue usando la base `arzu_staging` y
+  los buckets de staging. Se convierte en producción en la etapa 3 (ver «Dos servicios»).
+- **`tiendaarzu-staging`** declarado en `render.yaml`, desde la rama `main`. **Todavía no existe en
+  Render:** se crea al sincronizar el Blueprint (etapa 1, ver «Crear el servicio de staging»).
+- **Validado en `tiendaarzu`, con la configuración de staging:** MongoDB (`arzu_staging`),
+  Cloudflare R2 (buckets de staging) y Gmail.
 - **La base real (`mi_tienda`) no se usa todavía.** Ver «Paso a la base real».
+
+## Dos servicios
+
+| | `tiendaarzu` | `tiendaarzu-staging` |
+|---|---|---|
+| Rama | `despliegue/render-free` | `main` |
+| Dirección | `https://tiendaarzu.onrender.com` | La que asigne Render (por ejemplo `https://tiendaarzu-staging.onrender.com`) |
+| Papel | Producción desde la etapa 3; hasta entonces, staging | Staging |
+| `MONGODB_DB` | `arzu_staging` hoy (fijada en `render.yaml`); `mi_tienda` desde la etapa 3 | `arzu_staging` (fijada en `render.yaml`) |
+| `R2_BUCKET` / `R2_BUCKET_PRIVADO` | Los de staging, cargados en el panel (`sync: false`); desde la etapa 3, `tiendaarzu-media` / `tiendaarzu-media-privado` fijados en `render.yaml` | `tiendaarzu-media-staging` / `tiendaarzu-media-staging-privado` (fijados en `render.yaml`) |
+| Plan, build, start, despliegue automático | Free, los mismos comandos, apagado | Free, los mismos comandos, apagado |
+
+**Las variables `sync: false` son de cada servicio.** Render las pide al crear cada servicio y las
+guarda en el panel de ese servicio (*Environment*). Cargar o cambiar una en `tiendaarzu-staging` no
+cambia nada en `tiendaarzu`, ni al revés. Son independientes aunque tengan el mismo nombre: hay que
+cargar cada una en los dos servicios, con el valor de su entorno.
+
+**Para que no compartan nada por accidente:**
+
+- La base y los buckets de staging están **fijados** en `render.yaml` para `tiendaarzu-staging`: un
+  error ahí se ve en la revisión del commit, no queda escondido en el panel.
+- Cada servicio usa **sus propias credenciales**: un usuario de Atlas con permiso solo sobre su base,
+  un token de R2 limitado a sus dos buckets, su `SECRET_KEY` y su `GMAIL_REFRESH_TOKEN`. Si se pega
+  una credencial del otro entorno, la operación falla por permisos en lugar de escribir donde no
+  corresponde. Solo pueden repetirse `R2_ACCOUNT_ID` y el cliente OAuth de Google
+  (`GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET`), que no autorizan nada por sí solos.
+- En `tiendaarzu-staging`, `CORREO_TIENDA` conviene que sea una casilla de pruebas.
+- Los dos servicios generan las claves de R2 con el mismo prefijo (`prod/…`, porque en Render los
+  dos cuentan como producción): solo los buckets separan las fotos de uno y otro.
+
+**Ramas y promoción:** lo que se integra en `main` se despliega primero en `tiendaarzu-staging`
+(a mano). Recién después de validarlo se adelanta `despliegue/render-free` hasta `main`, solo
+agregando commits, y se despliega `tiendaarzu` (ver «Actualizar los servicios»).
+
+**Etapas de la separación:**
+
+1. **Etapa 1 (esta):** `render.yaml` declara `tiendaarzu-staging`; `tiendaarzu` no cambia de
+   comportamiento ni de variables (solo se escribe su rama, que es la misma que usa).
+2. **Etapa 2:** preparar los recursos de producción (usuario de Atlas para `mi_tienda`, buckets y
+   token de R2 de producción, refresh token de Gmail, `SECRET_KEY` nueva, respaldo de `mi_tienda`,
+   cuenta de la dueña).
+3. **Etapa 3:** convertir `tiendaarzu` en producción (ver «Paso a la base real»).
 
 ## Qué hay en el repositorio
 
 | Archivo | Para qué |
 |---|---|
-| `render.yaml` | El servicio web: plan, comandos y variables de entorno (sin valores secretos). |
+| `render.yaml` | Los dos servicios web: plan, rama, comandos y variables de entorno (sin valores secretos). |
 | `.python-version` | La versión de Python que usa Render. |
 | `requirements.txt` | Las dependencias. Se genera desde `uv.lock` (ver «Dependencias»). |
 | `.env.example` | Todas las variables, con su explicación y sin valores. |
@@ -31,7 +76,8 @@ esa versión y el paso posterior a la base real.
 ## Antes de crear el servicio
 
 1. **El código tiene que estar en GitHub.** Render despliega desde una rama del repositorio
-   remoto: hoy, `despliegue/render-free` (ver «Actualizar staging»).
+   remoto: `despliegue/render-free` para `tiendaarzu` y `main` para `tiendaarzu-staging` (ver
+   «Actualizar los servicios»).
 2. **Base de staging en Atlas.** El primer despliegue usa la base `arzu_staging`, separada de la
    real (`render.yaml` la fija en `MONGODB_DB`). Conviene un usuario de Atlas propio para Render,
    con permiso de lectura y escritura **solo** sobre esa base.
@@ -71,23 +117,47 @@ Las variables `sync: false` Render las pide **solo al crear el Blueprint**; en c
 posterior las ignora y conserva lo que se cargó en el panel. Para agregarlas o cambiarlas después:
 panel del servicio → *Environment*.
 
-Las variables con valor en `render.yaml` (`MONGODB_DB`, `FORWARDED_ALLOW_IPS`) las fija el archivo:
-se cambian con un commit revisado, no desde el panel.
+Las variables con valor en `render.yaml` (`MONGODB_DB`, `FORWARDED_ALLOW_IPS` y, en
+`tiendaarzu-staging`, `R2_BUCKET` y `R2_BUCKET_PRIVADO`) las fija el archivo: se cambian con un
+commit revisado, no desde el panel.
 
-## Actualizar staging
+## Crear el servicio de staging
 
-El servicio despliega la rama `despliegue/render-free`, que se mantiene igual a `main`. Para
-publicar una versión nueva, sin tocar la configuración de Render:
+El Blueprint lee `render.yaml` desde **su** rama (`despliegue/render-free`): el servicio nuevo
+aparece en Render recién cuando esa rama incluye el cambio.
 
-1. Integrar los cambios en `main` (por un Pull Request revisado).
+1. Integrar el cambio de `render.yaml` en `main` (Pull Request revisado) y adelantar
+   `despliegue/render-free` hasta `main` (pasos 2 y 3 de «Actualizar los servicios»).
+2. En Render, **sincronizar el Blueprint**. Render crea `tiendaarzu-staging` y pide sus variables
+   `sync: false`. Cargar las de staging: un usuario de Atlas con permiso solo sobre `arzu_staging`,
+   el token de R2 limitado a los buckets de staging, una `SECRET_KEY` propia, su `SITIO_URL`, y
+   Gmail con `CORREO_TIENDA` apuntando a una casilla de pruebas.
+3. Comprobar en la sincronización que `tiendaarzu` **no** figure con cambios de variables: su
+   entrada no cambió salvo el campo `branch`, que es la misma rama que ya usa.
+4. **Manual Deploy** de `tiendaarzu-staging` y las comprobaciones de «Después del primer
+   despliegue», con la cuenta del panel de `arzu_staging` (es la misma base, así que la cuenta ya
+   existe).
+
+Mientras dure la etapa 1, los dos servicios usan la base y los buckets de staging: los cambios de
+uno se ven en el otro. Es esperable y se termina en la etapa 3.
+
+## Actualizar los servicios
+
+`tiendaarzu-staging` despliega `main`. `tiendaarzu` despliega `despliegue/render-free`, que se
+adelanta hasta `main` solo después de validar staging. Para publicar una versión nueva, sin tocar
+la configuración de Render:
+
+1. Integrar los cambios en `main` (por un Pull Request revisado) y desplegar `tiendaarzu-staging`
+   (**Manual Deploy → Deploy latest commit**). Validarlo.
 2. Comprobar que `despliegue/render-free` no tenga commits propios:
    `git fetch origin` y `git log --oneline origin/main..origin/despliegue/render-free` (no debe
    mostrar nada).
 3. Adelantar la rama hasta `main`, solo agregando commits (sin `--force`: si la rama hubiera
    divergido, Git rechaza el push):
    `git push origin origin/main:refs/heads/despliegue/render-free`
-4. Con el despliegue automático apagado, el push no publica nada. En Render: **Manual Deploy →
-   Deploy latest commit**, y comprobar que el despliegue muestre el commit esperado.
+4. Con el despliegue automático apagado, el push no publica nada. En Render, en `tiendaarzu`:
+   **Manual Deploy → Deploy latest commit**, y comprobar que el despliegue muestre el commit
+   esperado.
 5. Hacer las comprobaciones de «Después del primer despliegue».
 
 Si el Blueprint relee `render.yaml` después del push, aplica lo que cambió en el archivo; las
@@ -297,13 +367,17 @@ Staging sigue usando `arzu_staging`; la base real `mi_tienda` no se usa ni se mo
 
 ## Paso a la base real
 
-Solo cuando staging funcione, y como un cambio deliberado:
+Es la etapa 3 de «Dos servicios»: se hace en `tiendaarzu`, nunca en `tiendaarzu-staging`. Solo
+cuando staging funcione, y como un cambio deliberado:
 
 1. Confirmar que los productos de `mi_tienda` solo usan fotos que están en el repositorio.
 2. Confirmar que existe la cuenta de la dueña en `mi_tienda` (o crearla con
    `herramientas/admin.py`, apuntando a esa base).
-3. Cambiar `MONGODB_DB` a `mi_tienda` en `render.yaml`, en un commit revisado, y dar permiso al
-   usuario de Atlas de Render sobre esa base.
+3. En la entrada de `tiendaarzu` de `render.yaml`, en un commit revisado: `MONGODB_DB` a
+   `mi_tienda` y `R2_BUCKET` / `R2_BUCKET_PRIVADO` fijados con los buckets de producción. En el
+   panel de `tiendaarzu`, reemplazar sus variables `sync: false` por las de producción: un usuario
+   de Atlas con permiso solo sobre `mi_tienda`, el token de R2 de producción, su `MEDIA_BASE_URL`,
+   una `SECRET_KEY` nueva y su refresh token de Gmail.
 4. Al arrancar, el servidor crea en `mi_tienda` los índices que falten. No modifica ni borra
    documentos (ver `docs/pedidos.md` y `docs/productos.md`).
 5. Revisar `RESERVA_MINUTOS` (48 horas por defecto: decisión pendiente antes de publicar).
